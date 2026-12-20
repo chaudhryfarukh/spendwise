@@ -599,7 +599,8 @@ pytest
 
 Tests never touch the network: a fixture blocks sockets, and the rates API is
 replaced with fakes for both the online and offline cases. CI runs the same
-steps on Python 3.11, 3.12 and 3.13.
+steps on Python 3.11, 3.12 and 3.13. Changes per release are in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
