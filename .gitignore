@@ -1,0 +1,26 @@
+# virtualenvs
+.venv/
+venv/
+env/
+
+# python build and caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# local data
+*.db
+*.db-journal
+.env
+
+# editors
+.idea/
+.vscode/
+.DS_Store
