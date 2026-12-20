@@ -594,3 +594,25 @@ def test_old_rates_warning_can_be_turned_off(home, today):
     run("add", "20", "coffee", "-c", "USD", "-d", "2026-12-03")
     today["date"] = date(2027, 6, 1)
     assert run("report", "-m", "2026-12").stderr == ""
+
+
+def test_import_detects_the_format_from_the_header(home):
+    path = home / "statement.csv"
+    path.write_text(STATEMENT)
+    result = run("import", path)
+    assert "Detected the 'signed' format from the header." in result.stdout
+    assert "Imported 2 expenses" in result.stdout
+
+    exported = home / "export.csv"
+    run("export", "-o", exported)
+    run("delete", "1", "--yes")
+    again = run("import", exported).stdout
+    assert "Detected the 'spendwise' format" in again
+    assert "Imported 1 expenses" in again
+
+
+def test_import_with_an_unknown_header_asks_for_a_format(home):
+    path = home / "statement.csv"
+    path.write_text("Posted,Details,Value\n01/12/2026,X,-1\n")
+    assert "could not tell the format" in run("import", path, expect=1).stderr
+    assert "No expenses found" in run("list").stdout

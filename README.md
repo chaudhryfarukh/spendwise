@@ -99,28 +99,37 @@ the two are merged.
 ### Importing bank statements
 
 ```text
-$ spendwise import examples/statement-signed.csv --format signed --dry-run
+$ spendwise import examples/statement-signed.csv --dry-run
+Detected the 'signed' format from the header.
 Would import 8 expenses from statement-signed.csv.
 Skipped 2 credits (money in).
 
-$ spendwise import examples/statement-signed.csv --format signed
+$ spendwise import examples/statement-signed.csv
+Detected the 'signed' format from the header.
 Imported 8 expenses from statement-signed.csv.
 Skipped 2 credits (money in).
 
-$ spendwise import examples/statement-signed.csv --format signed
+$ spendwise import examples/statement-signed.csv
+Detected the 'signed' format from the header.
 Imported 0 expenses from statement-signed.csv.
 Skipped 8 already imported, 2 credits (money in).
 
-$ spendwise import examples/statement-custom.csv --format mycard
+$ spendwise import examples/statement-custom.csv
+Detected the 'mycard' format from the header.
 Imported 4 expenses from statement-custom.csv.
 Skipped 1 credits (money in).
 ```
+
+spendwise picks the format whose column names all appear in the file's header
+row, looking past each format's `skip_lines`. If no format fits, or more than one
+does (say your own format has the same columns as `signed` but month-first
+dates), it stops and asks for `--format NAME` instead of guessing.
 
 Built-in formats:
 
 | `--format`     | Columns                                    | Notes                                           |
 |----------------|--------------------------------------------|-------------------------------------------------|
-| `spendwise`    | date, amount, currency, category, note     | What `export` writes. The default.              |
+| `spendwise`    | date, amount, currency, category, note     | What `export` writes                            |
 | `signed`       | Date, Description, Amount                  | `31/12/2026` dates, spending as negative numbers |
 | `debit-credit` | Date, Description, Debit, Credit           | `31/12/2026` dates, only debits are imported    |
 
@@ -262,7 +271,7 @@ date,amount,currency,category,note
 ```
 
 `--output FILE` writes to a file. `--excel` adds a byte order mark so Excel shows
-Arabic text correctly. The output can be read back with `import --format spendwise`.
+Arabic text correctly. The output can be read back with `import`.
 
 ### Tags
 
@@ -571,7 +580,6 @@ examples/       two sample bank statements
 
 - Store the rate used with each expense, so old reports don't change when rates do.
 - Undo the last import (needs an import batch table).
-- Detect the built-in CSV format from the header row.
 
 ## Development
 

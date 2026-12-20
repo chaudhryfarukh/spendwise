@@ -1,11 +1,14 @@
 import io
 from datetime import date
+from pathlib import Path
 
 import pytest
 
 from spendwise.csvio import (
     FORMATS,
     CsvFormat,
+    all_formats,
+    detect_format,
     get_format,
     import_rows,
     parse_csv,
@@ -214,3 +217,48 @@ def test_invalid_custom_formats(table, message):
 def test_unknown_format_lists_choices():
     with pytest.raises(CsvFormatError, match="debit-credit, mybank, signed, spendwise"):
         get_format("nope", {"mybank": {}})
+
+
+MYCARD = {
+    "date": "Transaction Date",
+    "date_format": "%d/%m/%Y",
+    "debit": "Debit",
+    "description": "Narrative",
+    "delimiter": ";",
+    "skip_lines": 3,
+}
+EXAMPLES = Path(__file__).parent.parent / "examples"
+
+
+def first_lines(path):
+    return path.read_text(encoding="utf-8").splitlines()[:10]
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("date,amount,currency,category,note", "spendwise"),
+        ("Date,Description,Amount,Balance", "signed"),
+        ("\ufeff Date , Description , Debit , Credit ", "debit-credit"),
+    ],
+)
+def test_detect_built_in_formats(header, expected):
+    assert detect_format([header, "01/12/2026,X,1,2"], all_formats({})) == expected
+
+
+def test_detect_custom_format_after_preamble_lines():
+    formats = all_formats({"mycard": MYCARD})
+    assert detect_format(first_lines(EXAMPLES / "statement-custom.csv"), formats) == "mycard"
+    assert detect_format(first_lines(EXAMPLES / "statement-signed.csv"), formats) == "signed"
+
+
+def test_detect_refuses_to_guess():
+    # Same columns as "signed" but month-first dates: only the user can say which.
+    us_bank = {"date": "Date", "amount": "Amount", "description": "Description"}
+    us_bank["date_format"] = "%m/%d/%Y"
+    with pytest.raises(CsvFormatError, match=r"more than one format \(signed, usbank\)"):
+        detect_format(["Date,Description,Amount"], all_formats({"usbank": us_bank}))
+    with pytest.raises(CsvFormatError, match="could not tell the format"):
+        detect_format(["Posted,Details,Value"], all_formats({}))
+    with pytest.raises(CsvFormatError, match="could not tell the format"):
+        detect_format([], all_formats({"mycard": MYCARD}))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import sys
@@ -20,7 +21,14 @@ from rich.table import Table
 from spendwise import __version__
 from spendwise.budgets import budget_status, budget_statuses, remove_budget, set_budget
 from spendwise.config import Config, load_config
-from spendwise.csvio import get_format, import_rows, parse_csv, write_csv
+from spendwise.csvio import (
+    all_formats,
+    detect_format,
+    get_format,
+    import_rows,
+    parse_csv,
+    write_csv,
+)
 from spendwise.db import open_db
 from spendwise.errors import CsvFormatError, RatesError, SpendwiseError
 from spendwise.expenses import (
@@ -488,9 +496,13 @@ def report(
 def import_command(
     path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="CSV file.")],
     format_name: Annotated[
-        str,
-        typer.Option("--format", "-f", help="spendwise, signed, debit-credit, or one from config."),
-    ] = "spendwise",
+        str | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help="spendwise, signed, debit-credit, or one from config. Default: from the header.",
+        ),
+    ] = None,
     currency: CurrencyOption = None,
     category: Annotated[
         str, typer.Option("--category", help="Used when no column or rule gives one.")
@@ -503,20 +515,25 @@ def import_command(
 ) -> None:
     """Import expenses from a CSV file, such as a bank statement."""
     with _session() as (config, conn):
-        fmt = get_format(format_name, config.import_formats)
         try:
+            # Statements are small, and reading once lets the header pick the format.
             with path.open(encoding=encoding, newline="") as stream:
-                parsed = parse_csv(
-                    stream,
-                    fmt,
-                    currency=currency_code(currency) if currency else config.base_currency,
-                    default_category=category,
-                    rules=config.category_rules,
-                )
+                text = stream.read()
         except UnicodeDecodeError:
             raise CsvFormatError(f"{path.name} is not valid {encoding}; try --encoding") from None
         except LookupError:
             raise CsvFormatError(f"unknown encoding {encoding!r}") from None
+
+        if format_name is None:
+            format_name = detect_format(text.splitlines(), all_formats(config.import_formats))
+            console.print(escape(f"Detected the '{format_name}' format from the header."))
+        parsed = parse_csv(
+            io.StringIO(text, newline=""),
+            get_format(format_name, config.import_formats),
+            currency=currency_code(currency) if currency else config.base_currency,
+            default_category=category,
+            rules=config.category_rules,
+        )
 
         for error in parsed.errors[:10]:
             err_console.print(escape(error))

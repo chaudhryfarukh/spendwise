@@ -41,6 +41,12 @@ class CsvFormat:
         if len(self.delimiter) != 1:
             raise CsvFormatError(f"delimiter must be one character, got {self.delimiter!r}")
 
+    @property
+    def columns(self) -> list[str]:
+        """The header names this format reads."""
+        named = [self.date, self.amount, self.debit, self.description, self.category, self.currency]
+        return [column for column in named if column]
+
 
 FORMATS = {
     # What `spendwise export` writes.
@@ -86,6 +92,42 @@ def get_format(name: str, custom: dict[str, dict[str, Any]]) -> CsvFormat:
         return CsvFormat(**table)
     except TypeError:
         raise CsvFormatError(f"import format {name!r}: 'date' column is required") from None
+
+
+def all_formats(custom: dict[str, dict[str, Any]]) -> dict[str, CsvFormat]:
+    return {name: get_format(name, custom) for name in {*FORMATS, *custom}}
+
+
+def _clean_header(names: list[str]) -> list[str]:
+    # Strip stray spaces and a byte order mark the file was not decoded with.
+    return [name.replace("\ufeff", "").strip() for name in names]
+
+
+def detect_format(lines: list[str], formats: dict[str, CsvFormat]) -> str:
+    """The name of the one format whose columns are all in the file's header row.
+
+    Each format looks for its header after its own skip_lines. Column names are
+    matched exactly, so the date format, which a header cannot reveal, comes from
+    a format someone wrote for that bank. Several matches are an error, not a guess.
+    """
+    matches = []
+    for name, fmt in formats.items():
+        if fmt.skip_lines >= len(lines):
+            continue
+        header = next(csv.reader([lines[fmt.skip_lines]], delimiter=fmt.delimiter), [])
+        if set(fmt.columns) <= set(_clean_header(header)):
+            matches.append(name)
+    if len(matches) > 1:
+        raise CsvFormatError(
+            f"the header fits more than one format ({', '.join(sorted(matches))});"
+            " choose one with --format"
+        )
+    if not matches:
+        raise CsvFormatError(
+            "could not tell the format from the header; choose one with --format,"
+            " or describe it under [import_formats] in config.toml"
+        )
+    return matches[0]
 
 
 @dataclass(frozen=True)
@@ -161,12 +203,10 @@ def parse_csv(
     for _ in range(fmt.skip_lines):
         stream.readline()
     reader = csv.DictReader(stream, delimiter=fmt.delimiter)
-    # Strip stray spaces and a byte order mark the file was not decoded with.
-    header = [name.replace("\ufeff", "").strip() for name in reader.fieldnames or []]
+    header = _clean_header(list(reader.fieldnames or []))
     reader.fieldnames = header
-    wanted = [fmt.date, fmt.amount, fmt.debit, fmt.description, fmt.category, fmt.currency]
-    for column in wanted:
-        if column and column not in header:
+    for column in fmt.columns:
+        if column not in header:
             found = ", ".join(header) or "nothing"
             raise CsvFormatError(f"column {column!r} not found; the header has: {found}")
 
