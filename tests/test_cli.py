@@ -162,3 +162,45 @@ def test_config_shows_paths(home):
 
 def test_version():
     assert run("--version").stdout.startswith("spendwise ")
+
+
+def test_budget_set_and_show(home):
+    run("budget", "set", "Groceries", "1,500")
+    run("budget", "set", "transport", "100", "-c", "usd")
+    run("add", "1600", "groceries", "-d", "2026-12-02")
+    run("add", "80", "transport", "-c", "usd", "-d", "2026-12-03")
+    run("add", "75", "transport", "-d", "2026-12-04")  # 20 USD at 3.75
+
+    shown = run("budget", "show", "-m", "2026-12").stdout
+    assert "Budgets for December 2026" in shown
+    rows = {line.split()[0]: line.split()[1:] for line in shown.splitlines() if "%" in line}
+    assert rows["groceries"] == ["1,500.00", "SAR", "1,600.00", "-100.00", "107%", "over"]
+    assert rows["transport"] == ["100.00", "USD", "100.00", "0.00", "100%", "near"]
+
+
+def test_add_warns_when_close_to_and_over_budget(home):
+    run("budget", "set", "groceries", "1000")
+    assert run("add", "700", "groceries", "-d", "2026-12-01").stderr == ""
+
+    near = run("add", "100", "groceries", "-d", "2026-12-02").stderr
+    assert "Close to budget: groceries 800.00 of 1,000.00 SAR in December 2026 (80%)" in near
+
+    over = run("add", "250", "groceries", "-d", "2026-12-03").stderr
+    assert "Over budget: groceries 1,050.00 of 1,000.00 SAR in December 2026 (105%)" in over
+
+    # Another month starts from zero.
+    assert run("add", "250", "groceries", "-d", "2027-01-03").stderr == ""
+
+
+def test_add_still_records_when_budget_check_lacks_a_rate(home):
+    run("budget", "set", "travel", "1000")
+    result = run("add", "5000", "travel", "-c", "JPY", "-d", "2026-12-01")
+    assert "Could not check the budget" in result.stderr
+    assert "1 expenses" in run("list").stdout
+
+
+def test_budget_remove(home):
+    assert "No budgets yet" in run("budget", "show").stdout
+    run("budget", "set", "groceries", "1000")
+    assert "Removed the budget for groceries" in run("budget", "remove", "Groceries").stdout
+    assert "no budget for 'groceries'" in run("budget", "remove", "groceries", expect=1).stderr

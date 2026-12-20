@@ -15,6 +15,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from spendwise import __version__
+from spendwise.budgets import budget_status, budget_statuses, remove_budget, set_budget
 from spendwise.config import Config, load_config
 from spendwise.db import open_db
 from spendwise.errors import RatesError, SpendwiseError
@@ -40,8 +41,10 @@ app = typer.Typer(
     add_completion=False,
 )
 categories_app = typer.Typer(help="List and rename categories.")
+budget_app = typer.Typer(help="Monthly spending limits per category.", no_args_is_help=True)
 rates_app = typer.Typer(help="Show or refresh exchange rates.", no_args_is_help=True)
 app.add_typer(categories_app, name="categories")
+app.add_typer(budget_app, name="budget")
 app.add_typer(rates_app, name="rates")
 
 console = Console()
@@ -77,6 +80,28 @@ def _describe(expense: Expense) -> str:
     return escape(text)
 
 
+def _month_or_current(month: str | None) -> date:
+    return parse_month(month) if month else date.today().replace(day=1)
+
+
+def _budget_warning(conn: sqlite3.Connection, config: Config, expense: Expense) -> str | None:
+    month = expense.spent_on.replace(day=1)
+    try:
+        status = budget_status(conn, expense.category, month, load_rates(config.rates_path))
+    except RatesError as exc:
+        # The expense is already recorded; a missing rate should not undo it.
+        return f"[yellow]Could not check the budget:[/yellow] {escape(str(exc))}"
+    if status is None or status.state == "ok":
+        return None
+    label = (
+        "[red]Over budget:[/red]" if status.state == "over" else "[yellow]Close to budget:[/yellow]"
+    )
+    return (
+        f"{label} {escape(status.category)} {status.spent.format()} of {status.limit}"
+        f" in {month:%B %Y} ({status.used:.0%})."
+    )
+
+
 def _show_version(value: bool) -> None:
     if value:
         typer.echo(f"spendwise {__version__}")
@@ -109,6 +134,9 @@ def add(
         spent_on = parse_date(on) if on else date.today()
         expense = get_expense(conn, add_expense(conn, spent_on, money, category, note.strip()))
         console.print(f"Added {_describe(expense)}")
+        warning = _budget_warning(conn, config, expense)
+        if warning:
+            err_console.print(warning)
 
 
 @app.command("list")
@@ -224,6 +252,58 @@ def rename(old: str, new: str) -> None:
         old, new = normalize_category(old), normalize_category(new)
     message = f"Merged '{old}' into '{new}'." if merged else f"Renamed '{old}' to '{new}'."
     console.print(escape(message))
+
+
+@budget_app.command("set")
+def budget_set(
+    category: str,
+    amount: Annotated[str, typer.Argument(help="Monthly limit, e.g. 1500.")],
+    currency: CurrencyOption = None,
+) -> None:
+    """Set the monthly budget for a category. It applies to every month."""
+    with _session() as (config, conn):
+        limit = Money.parse(amount, currency or config.base_currency)
+        set_budget(conn, category, limit)
+        name = normalize_category(category)
+    console.print(f"Budget for {escape(name)}: {limit} per month.")
+
+
+@budget_app.command("remove")
+def budget_remove(category: str) -> None:
+    """Remove the budget for a category."""
+    with _session() as (_, conn):
+        remove_budget(conn, category)
+    console.print(f"Removed the budget for {escape(normalize_category(category))}.")
+
+
+@budget_app.command("show")
+def budget_show(month: MonthOption = None) -> None:
+    """Compare spending with budgets for a month (default: this month)."""
+    with _session() as (config, conn):
+        month_start = _month_or_current(month)
+        statuses = budget_statuses(conn, month_start, load_rates(config.rates_path))
+    if not statuses:
+        console.print("No budgets yet. Try: spendwise budget set groceries 1500")
+        return
+
+    table = Table(title=f"Budgets for {month_start:%B %Y}", box=box.SIMPLE_HEAD)
+    table.add_column("Category")
+    table.add_column("Budget", justify="right")
+    table.add_column("Spent", justify="right")
+    table.add_column("Left", justify="right")
+    table.add_column("Used", justify="right")
+    table.add_column("")
+    styles = {"ok": "[green]ok[/green]", "near": "[yellow]near[/yellow]", "over": "[red]over[/red]"}
+    for status in statuses:
+        table.add_row(
+            escape(status.category),
+            str(status.limit),
+            status.spent.format(),
+            status.remaining.format(),
+            f"{status.used:.0%}",
+            styles[status.state],
+        )
+    console.print(table)
 
 
 @rates_app.command("show")
