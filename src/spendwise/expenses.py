@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from spendwise.db import fold
 from spendwise.errors import MoneyError, NotFoundError, SpendwiseError
@@ -47,6 +47,10 @@ def month_range(month: date) -> tuple[str, str]:
     else:
         end = start.replace(month=start.month + 1)
     return start.isoformat(), end.isoformat()
+
+
+def previous_month(month: date) -> date:
+    return (month.replace(day=1) - timedelta(days=1)).replace(day=1)
 
 
 def normalize_category(name: str) -> str:

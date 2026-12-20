@@ -341,6 +341,45 @@ A rule that starts on the 29th to 31st lands on the last day of shorter months.
 Deleting one of the added expenses (a month you skipped) does not bring it back.
 `recurring remove ID` stops a rule and keeps the expenses it already added.
 
+### Comparing months
+
+`report --compare` puts the month before next to the one you asked for, with the
+change per category. After adding a few November expenses by hand:
+
+```text
+$ spendwise add 4200 rent --date 2026-11-01 --note "RENT NOVEMBER - STANDING ORDER"
+Added #22 2026-11-01 4,200.00 SAR rent (RENT NOVEMBER - STANDING ORDER)
+
+$ spendwise add 820.40 groceries --date 2026-11-14 --note "CARREFOUR HYPERMARKET RIYADH"
+Added #23 2026-11-14 820.40 SAR groceries (CARREFOUR HYPERMARKET RIYADH)
+
+$ spendwise add 310 shopping --date 2026-11-27 --note "AMAZON.SA"
+Added #24 2026-11-27 310.00 SAR shopping (AMAZON.SA)
+
+$ spendwise report --month 2026-12 --compare
+        December 2026 against November 2026 in SAR
+
+  Category        Dec 2026   Nov 2026      Change
+ ─────────────────────────────────────────────────────────
+  rent            4,200.00   4,200.00        0.00      0%
+  shopping        1,398.00     310.00   +1,088.00   +351%
+  groceries       1,219.05     820.40     +398.65    +49%
+  hotel             380.00       0.00     +380.00     new
+  bills             230.00       0.00     +230.00     new
+  gym               199.00     199.00        0.00      0%
+  eating out        131.00       0.00     +131.00     new
+  transport         126.25       0.00     +126.25     new
+  subscriptions      56.99       0.00      +56.99     new
+  coffee             45.00       0.00      +45.00     new
+
+  Total           7,985.29   5,529.40   +2,455.89    +44%
+
+Converted from USD using rates as of 2026-12-20.
+```
+
+Categories with spending only in the earlier month are listed last, at 0.00.
+`--compare` works with `--currency` and `--tag` as well.
+
 ## Configuration
 
 | Setting                     | Where                                          |
@@ -466,7 +505,6 @@ examples/       two sample bank statements
 ## Next steps
 
 - Store the rate used with each expense, so old reports don't change when rates do.
-- Add a month-over-month column to `report`.
 - Undo the last import (needs an import batch table).
 - Detect the built-in CSV format from the header row.
 

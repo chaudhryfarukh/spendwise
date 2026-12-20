@@ -432,3 +432,37 @@ def test_recurring_rejects_bad_input(home, today):
     run("recurring", "add", "10", "x", "--every", "day", expect=2)
     assert "greater than zero" in run("recurring", "add", "0", "x", expect=1).stderr
     assert "not a date" in run("recurring", "add", "1", "x", "-s", "5/1/2027", expect=1).stderr
+
+
+def test_report_compare_with_previous_month(home):
+    run("add", "4000", "rent", "-d", "2026-11-01")
+    run("add", "150", "gifts", "-d", "2026-11-20")
+    run("add", "4200", "rent", "-d", "2026-12-01")
+    run("add", "20", "coffee", "-c", "USD", "-d", "2026-12-03")
+
+    result = run("report", "-m", "2026-12", "--compare").stdout
+    assert "December 2026 against November 2026 in SAR" in result
+    rows = {line.split()[0]: line.split()[1:] for line in result.splitlines() if "%" in line}
+    assert rows["rent"] == ["4,200.00", "4,000.00", "+200.00", "+5%"]
+    assert rows["gifts"] == ["0.00", "150.00", "-150.00", "-100%"]
+    assert rows["Total"] == ["4,275.00", "4,150.00", "+125.00", "+3%"]
+    assert ["coffee", "75.00", "0.00", "+75.00", "new"] in [
+        line.split() for line in result.splitlines()
+    ]
+    assert "Converted from USD" in result
+
+    january = run("report", "-m", "2027-01", "--compare").stdout
+    assert "-4,275.00" in january
+    assert (
+        "No expenses in October 2026 or September 2026."
+        in run("report", "-m", "2026-10", "--compare").stdout
+    )
+
+
+def test_report_compare_shows_no_change_without_a_sign(home):
+    run("add", "4200", "rent", "-d", "2026-11-01")
+    run("add", "4200", "rent", "-d", "2026-12-01")
+    result = run("report", "-m", "2026-12", "--compare").stdout
+    assert ["rent", "4,200.00", "4,200.00", "0.00", "0%"] in [
+        line.split() for line in result.splitlines()
+    ]

@@ -1,10 +1,10 @@
 from datetime import date
 from decimal import Decimal
 
-from spendwise.expenses import add_expense
+from spendwise.expenses import add_expense, previous_month
 from spendwise.money import Money
 from spendwise.rates import Rates
-from spendwise.report import bar, monthly_report
+from spendwise.report import bar, compare, monthly_report
 
 RATES = Rates("USD", date(2026, 12, 1), {"SAR": Decimal("3.75"), "AED": Decimal("3.6725")})
 
@@ -73,3 +73,30 @@ def test_report_for_one_tag(conn):
 
     report = monthly_report(conn, date(2026, 12, 1), "SAR", RATES, tag="trip")
     assert report.lines == [("hotel", Money.parse("900", "SAR")), ("coffee", Money(3750, "SAR"))]
+
+
+def test_compare_with_previous_month(conn):
+    add_expense(conn, date(2026, 11, 1), Money.parse("4200", "SAR"), "rent")
+    add_expense(conn, date(2026, 11, 9), Money.parse("400", "SAR"), "groceries")
+    add_expense(conn, date(2026, 11, 20), Money.parse("150", "SAR"), "gifts")
+    add_expense(conn, date(2026, 12, 1), Money.parse("4200", "SAR"), "rent")
+    add_expense(conn, date(2026, 12, 9), Money.parse("500", "SAR"), "groceries")
+    add_expense(conn, date(2026, 12, 10), Money.parse("20", "USD"), "coffee")
+
+    december = monthly_report(conn, date(2026, 12, 1), "SAR", RATES)
+    november = monthly_report(conn, previous_month(december.month), "SAR", RATES)
+    changes = {c.category: c for c in compare(december, november)}
+
+    assert list(changes) == ["rent", "groceries", "coffee", "gifts"]
+    assert changes["rent"].change == Money(0, "SAR")
+    assert changes["groceries"].change == Money.parse("100", "SAR")
+    assert changes["groceries"].ratio == Decimal("0.25")
+    assert changes["coffee"].previous == Money(0, "SAR")
+    assert changes["coffee"].ratio is None
+    assert changes["gifts"].change == Money.parse("-150", "SAR")
+    assert changes["gifts"].ratio == -1
+
+
+def test_previous_month_crosses_the_year():
+    assert previous_month(date(2027, 1, 15)) == date(2026, 12, 1)
+    assert previous_month(date(2026, 3, 31)) == date(2026, 2, 1)

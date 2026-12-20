@@ -34,6 +34,7 @@ from spendwise.expenses import (
     normalize_tag,
     parse_date,
     parse_month,
+    previous_month,
     rename_category,
     update_expense,
 )
@@ -47,7 +48,7 @@ from spendwise.recurring import (
     list_recurring,
     remove_recurring,
 )
-from spendwise.report import bar, monthly_report
+from spendwise.report import CategoryChange, MonthlyReport, bar, compare, monthly_report
 
 app = typer.Typer(
     help="Track personal expenses from the command line.",
@@ -296,21 +297,12 @@ def delete(
         console.print(f"Deleted {_describe(expense)}")
 
 
-@app.command()
-def report(
-    month: MonthOption = None, currency: CurrencyOption = None, tag: TagFilter = None
-) -> None:
-    """Spending per category for a month (default: this month), in one currency."""
-    with _session() as (config, conn):
-        rates = load_rates(config.rates_path)
-        target = currency_code(currency) if currency else config.base_currency
-        result = monthly_report(conn, _month_or_current(month), target, rates, tag=tag)
-    tagged = f" tagged {normalize_tag(tag)}" if tag else ""
-    if not result.lines:
-        console.print(escape(f"No expenses{tagged} in {result.month:%B %Y}."))
-        return
+def _signed(money: Money) -> str:
+    text = money.format()
+    return f"+{text}" if money.minor > 0 else text
 
-    title = f"{result.month:%B %Y} in {result.currency}{tagged}"
+
+def _report_table(result: MonthlyReport, title: str) -> Table:
     table = Table(title=escape(title), box=box.SIMPLE_HEAD, show_footer=True)
     table.add_column("Category", footer="Total")
     table.add_column("Amount", justify="right", footer=result.total.format())
@@ -324,10 +316,70 @@ def report(
             f"{result.share(money):.1%}",
             bar(money.minor, largest),
         )
+    return table
+
+
+def _compare_table(result: MonthlyReport, previous: MonthlyReport, title: str) -> Table:
+    def ratio(change: CategoryChange) -> str:
+        if change.ratio is None:
+            return "new"
+        text = f"{change.ratio:+.0%}"
+        return "0%" if text in ("+0%", "-0%") else text
+
+    total = CategoryChange("Total", result.total, previous.total)
+    table = Table(title=escape(title), box=box.SIMPLE_HEAD, show_footer=True)
+    table.add_column("Category", footer="Total")
+    table.add_column(f"{result.month:%b %Y}", justify="right", footer=result.total.format())
+    table.add_column(f"{previous.month:%b %Y}", justify="right", footer=previous.total.format())
+    table.add_column("Change", justify="right", footer=_signed(total.change))
+    table.add_column("", justify="right", footer=ratio(total))
+    for change in compare(result, previous):
+        table.add_row(
+            escape(change.category),
+            change.current.format(),
+            change.previous.format(),
+            _signed(change.change),
+            ratio(change),
+        )
+    return table
+
+
+@app.command()
+def report(
+    month: MonthOption = None,
+    currency: CurrencyOption = None,
+    tag: TagFilter = None,
+    with_previous: Annotated[
+        bool, typer.Option("--compare", help="Compare with the month before.")
+    ] = False,
+) -> None:
+    """Spending per category for a month (default: this month), in one currency."""
+    with _session() as (config, conn):
+        rates = load_rates(config.rates_path)
+        target = currency_code(currency) if currency else config.base_currency
+        month_start = _month_or_current(month)
+        result = monthly_report(conn, month_start, target, rates, tag=tag)
+        previous = None
+        if with_previous:
+            previous = monthly_report(conn, previous_month(month_start), target, rates, tag=tag)
+    tagged = f" tagged {normalize_tag(tag)}" if tag else ""
+    if previous is None:
+        if not result.lines:
+            console.print(escape(f"No expenses{tagged} in {result.month:%B %Y}."))
+            return
+        table = _report_table(result, f"{result.month:%B %Y} in {result.currency}{tagged}")
+        converted = result.converted_from
+    else:
+        if not result.lines and not previous.lines:
+            months = f"{result.month:%B %Y} or {previous.month:%B %Y}"
+            console.print(escape(f"No expenses{tagged} in {months}."))
+            return
+        title = f"{result.month:%B %Y} against {previous.month:%B %Y} in {target}{tagged}"
+        table = _compare_table(result, previous, title)
+        converted = sorted({*result.converted_from, *previous.converted_from})
     console.print(table)
-    if result.converted_from:
-        sources = ", ".join(result.converted_from)
-        console.print(f"Converted from {sources} using rates as of {rates.as_of}.")
+    if converted:
+        console.print(f"Converted from {', '.join(converted)} using rates as of {rates.as_of}.")
 
 
 @app.command("import")

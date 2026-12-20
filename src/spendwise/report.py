@@ -47,6 +47,37 @@ def monthly_report(
     return MonthlyReport(month.replace(day=1), currency, lines, sorted(converted_from))
 
 
+@dataclass(frozen=True)
+class CategoryChange:
+    category: str
+    current: Money
+    previous: Money
+
+    @property
+    def change(self) -> Money:
+        return Money(self.current.minor - self.previous.minor, self.current.currency)
+
+    @property
+    def ratio(self) -> Decimal | None:
+        """Change relative to the previous month, or None if there was nothing then."""
+        if self.previous.minor == 0:
+            return None
+        return Decimal(self.change.minor) / Decimal(self.previous.minor)
+
+
+def compare(current: MonthlyReport, previous: MonthlyReport) -> list[CategoryChange]:
+    """Every category from either month: the current month's order first, then the rest."""
+    if current.currency != previous.currency:
+        raise ValueError("both reports must be in the same currency")
+    zero = Money(0, current.currency)
+    before = dict(previous.lines)
+    changes = [CategoryChange(name, money, before.pop(name, zero)) for name, money in current.lines]
+    changes += [
+        CategoryChange(name, zero, money) for name, money in previous.lines if name in before
+    ]
+    return changes
+
+
 def bar(value: int, largest: int, width: int = 30) -> str:
     """A bar of block characters, scaled so that `largest` fills `width`."""
     if value <= 0 or largest <= 0:
