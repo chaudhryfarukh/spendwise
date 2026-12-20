@@ -559,7 +559,8 @@ def complete(line):
 
 
 def test_shell_completion_of_commands_and_categories(home):
-    assert "--install-completion" in run("--help").stdout
+    # Not checked through --help: on GitHub Actions, Rich colours it.
+    assert complete("spendwise --inst") == ["--install-completion"]
     assert complete("spendwise rec") == ["recurring"]
 
     run("add", "10", "groceries")
