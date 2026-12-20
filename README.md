@@ -117,7 +117,7 @@ Skipped 8 already imported, 2 credits (money in).
 $ spendwise import examples/statement-custom.csv
 Detected the 'mycard' format from the header.
 Imported 4 expenses from statement-custom.csv.
-Skipped 1 credits (money in).
+Skipped 1 credit (money in).
 ```
 
 spendwise picks the format whose column names all appear in the file's header
@@ -344,7 +344,7 @@ past fills in the months already gone.
 ```text
 $ spendwise recurring add 199 gym --start 2026-10-05 --note "Fitness Time"
 Added recurring #1: 199.00 SAR gym every month from 2026-10-05 (Fitness Time).
-Added 3 expenses that were already due.
+Added 3 expenses for dates up to today.
 Next on 2027-01-05.
 
 $ spendwise recurring add 56.99 subscriptions --start 2027-01-14 --note "NETFLIX.COM"

@@ -87,7 +87,7 @@ def test_edit_needs_something_to_change(home):
 def test_delete_asks_first(home):
     run("add", "45", "groceries", "-d", "2026-12-03")
     run("delete", "1", input="n\n", expect=1)
-    assert "1 expenses" in run("list").stdout
+    assert "1 expense, total" in run("list").stdout
 
     run("delete", "1", input="y\n")
     assert "No expenses found" in run("list").stdout
@@ -144,7 +144,7 @@ def test_rates_update_merges_new_rates(home, monkeypatch):
 
     monkeypatch.setattr("spendwise.cli.fetch_rates", fake_fetch)
     result = run("rates", "update")
-    assert "Updated 1 rates, as of 2026-12-20" in result.stdout
+    assert "Updated 1 rate, as of 2026-12-20" in result.stdout
     assert "Skipped 1 with no usable rate: VES." in result.stderr
     assert "Not in the response, so left as they were: AED, GBP." in result.stderr
     shown = run("rates", "show").stdout
@@ -201,7 +201,7 @@ def test_add_still_records_when_budget_check_lacks_a_rate(home):
     run("budget", "set", "travel", "1000")
     result = run("add", "5000", "travel", "-c", "JPY", "-d", "2026-12-01")
     assert "Could not check the budget" in result.stderr
-    assert "1 expenses" in run("list").stdout
+    assert "1 expense, total" in run("list").stdout
 
 
 def test_budget_remove(home):
@@ -252,7 +252,7 @@ def test_import_statement_and_reimport(home):
 
     first = run("import", path, "--format", "signed").stdout
     assert "Imported 2 expenses from statement.csv." in first
-    assert "Skipped 1 credits (money in)." in first
+    assert "Skipped 1 credit (money in)." in first
     assert "groceries" in run("list").stdout
 
     again = run("import", path, "--format", "signed").stdout
@@ -273,12 +273,12 @@ def test_import_with_invalid_rows(home):
 
     result = run("import", path, "-f", "signed", expect=1)
     assert "line 5: date 'Closing balance' does not match" in result.stderr
-    assert "1 invalid rows, nothing imported" in result.stderr
+    assert "1 invalid row, nothing imported" in result.stderr
     assert "No expenses found" in run("list").stdout
 
     result = run("import", path, "-f", "signed", "--skip-invalid")
     assert "Imported 2 expenses" in result.stdout
-    assert "1 invalid rows" in result.stdout
+    assert "1 invalid row" in result.stdout
 
 
 def test_import_custom_format_and_encoding(home):
@@ -330,7 +330,7 @@ def test_tags_on_add_edit_and_list(home):
     listing = run("list").stdout
     assert "Tags" in listing
     assert "client work" in listing
-    assert "1 expenses, total 120.00 SAR" in run("list", "--tag", "work").stdout
+    assert "1 expense, total 120.00 SAR" in run("list", "--tag", "work").stdout
 
     edited = run("edit", "1", "--untag", "client", "--tag", "trip").stdout
     assert "tags: trip, work" in edited
@@ -368,7 +368,7 @@ def test_search(home):
     run("add", "46", "eating out", "-d", "2026-12-05", "-n", "مطعم البيك")
 
     assert "2 expenses, total 58.75 SAR" in run("search", "careem").stdout
-    assert "1 expenses, total 31.25 SAR" in run("search", "careem", "-m", "2026-12").stdout
+    assert "1 expense, total 31.25 SAR" in run("search", "careem", "-m", "2026-12").stdout
     assert "مطعم البيك" in run("search", "البيك").stdout
     assert "No expenses found." in run("search", "uber").stdout
     assert "search text cannot be empty" in run("search", " ", expect=1).stderr
@@ -384,7 +384,7 @@ def today(monkeypatch):
 def test_recurring_add_fills_in_past_dates(home, today):
     result = run("recurring", "add", "199", "gym", "--start", "2026-10-05", "-n", "Fitness Time")
     assert "Added recurring #1: 199.00 SAR gym every month from 2026-10-05" in result.stdout
-    assert "Added 3 expenses that were already due." in result.stdout
+    assert "Added 3 expenses for dates up to today." in result.stdout
     assert "Next on 2027-01-05." in result.stdout
 
     listing = run("list")
@@ -410,7 +410,7 @@ def test_dry_run_import_keeps_recurring_expenses(home, today):
 
     today["date"] = date(2027, 1, 1)
     run("import", path, "-f", "signed", "--dry-run")
-    assert "1 expenses, total 4,200.00 SAR" in run("list", "--category", "rent").stdout
+    assert "1 expense, total 4,200.00 SAR" in run("list", "--category", "rent").stdout
 
 
 def test_recurring_list_and_remove(home, today):
@@ -427,7 +427,7 @@ def test_recurring_list_and_remove(home, today):
 
     removed = run("recurring", "remove", "1").stdout
     assert "Removed recurring #1: 56.99 SAR subscriptions every month." in removed
-    assert "The 2 expenses it added are kept." in removed
+    assert "Kept the 2 expenses it added." in removed
     assert "no recurring expense with id 1" in run("recurring", "remove", "1", expect=1).stderr
     # Two Netflix months, plus the coffee that starts today.
     assert "3 expenses, total 113.98 SAR, 20.00 USD" in run("list").stdout
@@ -608,7 +608,7 @@ def test_import_detects_the_format_from_the_header(home):
     run("delete", "1", "--yes")
     again = run("import", exported).stdout
     assert "Detected the 'spendwise' format" in again
-    assert "Imported 1 expenses" in again
+    assert "Imported 1 expense from export.csv." in again
 
 
 def test_import_with_an_unknown_header_asks_for_a_format(home):
@@ -616,3 +616,16 @@ def test_import_with_an_unknown_header_asks_for_a_format(home):
     path.write_text("Posted,Details,Value\n01/12/2026,X,-1\n")
     assert "could not tell the format" in run("import", path, expect=1).stderr
     assert "No expenses found" in run("list").stdout
+
+
+def test_counts_of_one_are_singular(home, today):
+    path = home / "statement.csv"
+    path.write_text("Date,Description,Amount\n01/12/2026,RENT,-100\n02/12/2026,REFUND,5\n")
+    result = run("import", path).stdout
+    assert "Imported 1 expense from statement.csv." in result
+    assert "Skipped 1 credit (money in)." in result
+    assert "1 expense, total 100.00 SAR" in run("list").stdout
+
+    run("recurring", "add", "10", "gym", "--start", "2026-12-20")
+    today["date"] = date(2027, 1, 20)
+    assert "Added 1 recurring expense that came due." in run("list").stderr

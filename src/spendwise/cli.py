@@ -119,7 +119,7 @@ def _add_due_recurring(config: Config) -> None:
     with open_db(config.db_path, immediate=True) as conn:
         added = add_due(conn, _today())
     if added:
-        err_console.print(f"Added {len(added)} recurring expenses that came due.")
+        err_console.print(f"Added {_count(len(added), 'recurring expense')} that came due.")
 
 
 @contextmanager
@@ -129,6 +129,11 @@ def _session() -> Iterator[tuple[Config, sqlite3.Connection]]:
         _add_due_recurring(config)
         with open_db(config.db_path) as conn:
             yield config, conn
+
+
+def _count(n: int, noun: str) -> str:
+    """'1 expense', '2 expenses'. Every noun spendwise counts takes a plain -s."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def _describe(expense: Expense) -> str:
@@ -272,7 +277,8 @@ def _print_expenses(rows: list[Expense], as_json: bool = False) -> None:
         code = expense.money.currency
         totals[code] = totals.get(code, Money(0, code)) + expense.money
     console.print(table)
-    console.print(f"{len(rows)} expenses, total " + ", ".join(str(t) for t in totals.values()))
+    total = ", ".join(str(money) for money in totals.values())
+    console.print(f"{_count(len(rows), 'expense')}, total {total}")
 
 
 @app.command("list")
@@ -541,7 +547,7 @@ def import_command(
             err_console.print(f"... and {len(parsed.errors) - 10} more")
         if parsed.errors and not skip_invalid:
             raise CsvFormatError(
-                f"{len(parsed.errors)} invalid rows, nothing imported"
+                f"{_count(len(parsed.errors), 'invalid row')}, nothing imported"
                 " (fix them, or pass --skip-invalid)"
             )
 
@@ -551,15 +557,16 @@ def import_command(
             conn.rollback()
 
     verb = "Would import" if dry_run else "Imported"
-    console.print(f"{verb} {added} expenses from {escape(path.name)}.")
-    skipped = {
-        "already imported": duplicates,
-        "credits (money in)": parsed.skipped,
-        "invalid rows": len(parsed.errors),
-    }
-    if any(skipped.values()):
-        parts = [f"{count} {reason}" for reason, count in skipped.items() if count]
-        console.print(f"Skipped {', '.join(parts)}.")
+    console.print(f"{verb} {_count(added, 'expense')} from {escape(path.name)}.")
+    skipped = []
+    if duplicates:
+        skipped.append(f"{duplicates} already imported")
+    if parsed.skipped:
+        skipped.append(f"{_count(parsed.skipped, 'credit')} (money in)")
+    if parsed.errors:
+        skipped.append(_count(len(parsed.errors), "invalid row"))
+    if skipped:
+        console.print(f"Skipped {', '.join(skipped)}.")
 
 
 @app.command()
@@ -584,7 +591,7 @@ def export(
         return
     with output.open("w", encoding="utf-8-sig" if excel else "utf-8", newline="") as stream:
         count = write_csv(stream, rows)
-    console.print(f"Exported {count} expenses to {output}.")
+    console.print(f"Exported {_count(count, 'expense')} to {output}.")
 
 
 @categories_app.callback(invoke_without_command=True)
@@ -694,7 +701,7 @@ def recurring_add(
     text += f" from {rule.start_on}" + (f" ({rule.note})." if rule.note else ".")
     console.print(escape(text))
     if added:
-        console.print(f"Added {len(added)} expenses that were already due.")
+        console.print(f"Added {_count(len(added), 'expense')} for dates up to today.")
     console.print(f"Next on {rule.next_on}.")
 
 
@@ -738,7 +745,7 @@ def recurring_remove(
         escape(f"Removed recurring #{rule.id}: {rule.money} {rule.category} every {rule.every}.")
     )
     if rule.added:
-        console.print(f"The {rule.added} expenses it added are kept.")
+        console.print(f"Kept the {_count(rule.added, 'expense')} it added.")
 
 
 @rates_app.command("show")
@@ -774,7 +781,7 @@ def rates_update(
         # Keep any currency the user added by hand that the API does not know about.
         merged = Rates(fresh.base, fresh.as_of, current.per_base | fresh.per_base, fresh.source)
         save_rates(merged, config.rates_path)
-    console.print(f"Updated {len(fresh.per_base)} rates, as of {fresh.as_of}.")
+    console.print(f"Updated {_count(len(fresh.per_base), 'rate')}, as of {fresh.as_of}.")
     if unusable:
         err_console.print(f"Skipped {len(unusable)} with no usable rate: {', '.join(unusable)}.")
     kept = sorted(set(current.per_base) - set(fresh.per_base))
