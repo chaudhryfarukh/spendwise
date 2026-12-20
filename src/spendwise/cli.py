@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -17,8 +19,9 @@ from rich.table import Table
 from spendwise import __version__
 from spendwise.budgets import budget_status, budget_statuses, remove_budget, set_budget
 from spendwise.config import Config, load_config
+from spendwise.csvio import get_format, import_rows, parse_csv, write_csv
 from spendwise.db import open_db
-from spendwise.errors import RatesError, SpendwiseError
+from spendwise.errors import CsvFormatError, RatesError, SpendwiseError
 from spendwise.expenses import (
     Expense,
     add_expense,
@@ -257,6 +260,89 @@ def report(month: MonthOption = None, currency: CurrencyOption = None) -> None:
     if result.converted_from:
         sources = ", ".join(result.converted_from)
         console.print(f"Converted from {sources} using rates as of {rates.as_of}.")
+
+
+@app.command("import")
+def import_command(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="CSV file.")],
+    format_name: Annotated[
+        str,
+        typer.Option("--format", "-f", help="spendwise, signed, debit-credit, or one from config."),
+    ] = "spendwise",
+    currency: CurrencyOption = None,
+    category: Annotated[
+        str, typer.Option("--category", help="Used when no column or rule gives one.")
+    ] = "uncategorised",
+    encoding: Annotated[str, typer.Option(help="File encoding, e.g. cp1256.")] = "utf-8-sig",
+    skip_invalid: Annotated[
+        bool, typer.Option("--skip-invalid", help="Import the valid rows even if some fail.")
+    ] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Report, but save nothing.")] = False,
+) -> None:
+    """Import expenses from a CSV file, such as a bank statement."""
+    with _session() as (config, conn):
+        fmt = get_format(format_name, config.import_formats)
+        try:
+            with path.open(encoding=encoding, newline="") as stream:
+                parsed = parse_csv(
+                    stream,
+                    fmt,
+                    currency=currency_code(currency) if currency else config.base_currency,
+                    default_category=category,
+                    rules=config.category_rules,
+                )
+        except UnicodeDecodeError:
+            raise CsvFormatError(f"{path.name} is not valid {encoding}; try --encoding") from None
+        except LookupError:
+            raise CsvFormatError(f"unknown encoding {encoding!r}") from None
+
+        for error in parsed.errors[:10]:
+            err_console.print(escape(error))
+        if len(parsed.errors) > 10:
+            err_console.print(f"... and {len(parsed.errors) - 10} more")
+        if parsed.errors and not skip_invalid:
+            raise CsvFormatError(
+                f"{len(parsed.errors)} invalid rows, nothing imported"
+                " (fix them, or pass --skip-invalid)"
+            )
+
+        added, duplicates = import_rows(conn, parsed.rows)
+        if dry_run:
+            # Running the real import and rolling it back gives exact duplicate counts.
+            conn.rollback()
+
+    verb = "Would import" if dry_run else "Imported"
+    console.print(f"{verb} {added} expenses from {escape(path.name)}.")
+    skipped = {
+        "already imported": duplicates,
+        "credits (money in)": parsed.skipped,
+        "invalid rows": len(parsed.errors),
+    }
+    if any(skipped.values()):
+        parts = [f"{count} {reason}" for reason, count in skipped.items() if count]
+        console.print(f"Skipped {', '.join(parts)}.")
+
+
+@app.command()
+def export(
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="File to write. Default: stdout.")
+    ] = None,
+    month: MonthOption = None,
+    category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
+    excel: Annotated[
+        bool, typer.Option("--excel", help="Add a BOM so Excel shows Arabic text correctly.")
+    ] = False,
+) -> None:
+    """Export expenses as CSV, in the format `import --format spendwise` reads."""
+    with _session() as (_, conn):
+        rows = list_expenses(conn, month=parse_month(month) if month else None, category=category)
+    if output is None:
+        write_csv(sys.stdout, rows)
+        return
+    with output.open("w", encoding="utf-8-sig" if excel else "utf-8", newline="") as stream:
+        count = write_csv(stream, rows)
+    console.print(f"Exported {count} expenses to {output}.")
 
 
 @categories_app.callback(invoke_without_command=True)

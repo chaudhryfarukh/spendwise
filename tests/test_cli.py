@@ -228,3 +228,83 @@ def test_report_in_another_currency_and_missing_rate(home):
         "no exchange rate for CAD" in run("report", "-m", "2026-12", "-c", "CAD", expect=1).stderr
     )
     assert "No expenses in October 2026" in run("report", "-m", "2026-10").stdout
+
+
+STATEMENT = (
+    "Date,Description,Amount\n"
+    '01/12/2026,RENT DECEMBER,"-4,200.00"\n'
+    "02/12/2026,CARREFOUR,-386.40\n"
+    '03/12/2026,SALARY,"18,500.00"\n'
+)
+
+
+def test_import_statement_and_reimport(home):
+    (home / "config.toml").write_text(
+        'base_currency = "SAR"\n[category_rules]\n"carrefour" = "groceries"\n'
+    )
+    path = home / "statement.csv"
+    path.write_text(STATEMENT, encoding="utf-8-sig")  # Excel-style BOM
+
+    first = run("import", path, "--format", "signed").stdout
+    assert "Imported 2 expenses from statement.csv." in first
+    assert "Skipped 1 credits (money in)." in first
+    assert "groceries" in run("list").stdout
+
+    again = run("import", path, "--format", "signed").stdout
+    assert "Imported 0 expenses" in again
+    assert "2 already imported" in again
+
+
+def test_import_dry_run_saves_nothing(home):
+    path = home / "statement.csv"
+    path.write_text(STATEMENT)
+    assert "Would import 2 expenses" in run("import", path, "-f", "signed", "--dry-run").stdout
+    assert "No expenses found" in run("list").stdout
+
+
+def test_import_with_invalid_rows(home):
+    path = home / "statement.csv"
+    path.write_text(STATEMENT + "Closing balance,,\n")
+
+    result = run("import", path, "-f", "signed", expect=1)
+    assert "line 5: date 'Closing balance' does not match" in result.stderr
+    assert "1 invalid rows, nothing imported" in result.stderr
+    assert "No expenses found" in run("list").stdout
+
+    result = run("import", path, "-f", "signed", "--skip-invalid")
+    assert "Imported 2 expenses" in result.stdout
+    assert "1 invalid rows" in result.stdout
+
+
+def test_import_custom_format_and_encoding(home):
+    (home / "config.toml").write_text(
+        'base_currency = "SAR"\n'
+        "[import_formats.mybank]\n"
+        'date = "التاريخ"\ndate_format = "%d/%m/%Y"\ndebit = "مدين"\ndescription = "البيان"\n'
+    )
+    path = home / "arabic.csv"
+    path.write_bytes("التاريخ,البيان,مدين\n05/12/2026,مطعم البيك,46.00\n".encode("cp1256"))
+
+    assert "is not valid utf-8-sig" in run("import", path, "-f", "mybank", expect=1).stderr
+    run("import", path, "-f", "mybank", "--encoding", "cp1256")
+    assert "مطعم البيك" in run("list").stdout
+    assert "unknown encoding" in run("import", path, "--encoding", "nope", expect=1).stderr
+
+
+def test_import_missing_file(home):
+    run("import", home / "nope.csv", expect=2)
+
+
+def test_export_to_stdout_and_file(home):
+    run("add", "45.50", "groceries", "-d", "2026-12-03", "-n", "Tamimi, Olaya")
+    run("add", "12", "coffee", "-c", "USD", "-d", "2026-11-03")
+
+    stdout = run("export", "--month", "2026-12").stdout
+    assert stdout.splitlines() == [
+        "date,amount,currency,category,note",
+        '2026-12-03,45.50,SAR,groceries,"Tamimi, Olaya"',
+    ]
+
+    out = home / "out.csv"
+    assert "Exported 2 expenses" in run("export", "-o", out, "--excel").stdout
+    assert out.read_bytes().startswith(b"\xef\xbb\xbfdate,amount")
