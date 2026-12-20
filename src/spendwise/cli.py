@@ -443,7 +443,6 @@ def rates_show() -> None:
         table.add_row(code, f"{value:f}")
     console.print(table)
     console.print(f"As of {rates.as_of}, source: {escape(rates.source)}")
-    console.print(f"File: {config.rates_path}")
 
 
 @rates_app.command("update")
