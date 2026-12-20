@@ -25,6 +25,7 @@ from spendwise.errors import CsvFormatError, RatesError, SpendwiseError
 from spendwise.expenses import (
     Expense,
     add_expense,
+    category_id,
     delete_expense,
     get_expense,
     list_categories,
@@ -382,9 +383,13 @@ def budget_set(
     """Set the monthly budget for a category. It applies to every month."""
     with _session() as (config, conn):
         limit = Money.parse(amount, currency or config.base_currency)
+        is_new = category_id(conn, category, create=False) is None
         set_budget(conn, category, limit)
         name = normalize_category(category)
     console.print(f"Budget for {escape(name)}: {limit} per month.")
+    if is_new:
+        # Usually a typo; a budget on an unused category never warns.
+        err_console.print(f"Note: '{escape(name)}' is a new category with no expenses yet.")
 
 
 @budget_app.command("remove")
@@ -453,7 +458,7 @@ def rates_update(
             fresh = fetch_rates(current.base, timeout=timeout)
         except RatesError as exc:
             err_console.print(f"Could not update rates: {escape(str(exc))}")
-            err_console.print(f"Keeping the rates from {current.as_of} in {config.rates_path}")
+            err_console.print(f"Keeping the existing rates from {current.as_of}.")
             raise typer.Exit(1) from None
         # Keep any currency the user added by hand that the API does not know about.
         merged = Rates(fresh.base, fresh.as_of, current.per_base | fresh.per_base, fresh.source)

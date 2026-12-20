@@ -131,7 +131,7 @@ def test_rates_update_offline_keeps_file(home, monkeypatch):
     monkeypatch.setattr(rates_module, "urlopen", offline)
     result = run("rates", "update", expect=1)
     assert "Could not update rates" in result.stderr
-    assert "Keeping the rates from 2026-12-01" in result.stderr
+    assert "Keeping the existing rates from 2026-12-01." in result.stderr
     assert (home / "rates.toml").read_text() == RATES_TOML
 
 
@@ -308,3 +308,10 @@ def test_export_to_stdout_and_file(home):
     out = home / "out.csv"
     assert "Exported 2 expenses" in run("export", "-o", out, "--excel").stdout
     assert out.read_bytes().startswith(b"\xef\xbb\xbfdate,amount")
+
+
+def test_budget_on_a_new_category_says_so(home):
+    run("add", "10", "eating out")
+    assert run("budget", "set", "eating out", "600").stderr == ""
+    result = run("budget", "set", "eating-out", "600")
+    assert "'eating-out' is a new category" in result.stderr
