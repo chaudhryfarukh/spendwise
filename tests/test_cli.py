@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -466,3 +467,73 @@ def test_report_compare_shows_no_change_without_a_sign(home):
     assert ["rent", "4,200.00", "4,200.00", "0.00", "0%"] in [
         line.split() for line in result.splitlines()
     ]
+
+
+def test_list_and_search_as_json(home):
+    run("add", "0.10", "coffee", "-d", "2026-12-01", "-n", "مقهى", "-t", "work")
+    run("add", "12", "coffee", "-c", "USD", "-d", "2026-12-02")
+
+    stdout = run("list", "--json").stdout
+    assert "مقهى" in stdout  # not \u escapes
+    assert json.loads(stdout) == [
+        {
+            "id": 1,
+            "date": "2026-12-01",
+            "amount": "0.10",
+            "currency": "SAR",
+            "category": "coffee",
+            "note": "مقهى",
+            "tags": ["work"],
+        },
+        {
+            "id": 2,
+            "date": "2026-12-02",
+            "amount": "12.00",
+            "currency": "USD",
+            "category": "coffee",
+            "note": "",
+            "tags": [],
+        },
+    ]
+    assert [row["id"] for row in json.loads(run("search", "مقهى", "--json").stdout)] == [1]
+    assert json.loads(run("list", "-m", "2020-01", "--json").stdout) == []
+
+
+def test_report_as_json(home):
+    run("add", "300", "rent", "-d", "2026-11-01")
+    run("add", "300", "rent", "-d", "2026-12-01")
+    run("add", "20", "coffee", "-c", "USD", "-d", "2026-12-03")
+
+    data = json.loads(run("report", "-m", "2026-12", "--json").stdout)
+    assert data == {
+        "month": "2026-12",
+        "currency": "SAR",
+        "tag": None,
+        "total": "375.00",
+        "categories": [
+            {"category": "rent", "amount": "300.00", "share": 0.8},
+            {"category": "coffee", "amount": "75.00", "share": 0.2},
+        ],
+        "converted_from": ["USD"],
+        "rates_as_of": "2026-12-01",
+    }
+
+    compared = json.loads(run("report", "-m", "2026-12", "--compare", "--json").stdout)
+    assert compared["previous_month"] == "2026-11"
+    assert compared["previous_total"] == "300.00"
+    assert compared["categories"][1] == {
+        "category": "coffee",
+        "amount": "75.00",
+        "share": 0.2,
+        "previous": "0.00",
+        "change": "75.00",
+        "change_ratio": None,
+    }
+
+
+def test_json_stdout_stays_clean_when_recurring_expenses_are_added(home, today):
+    run("recurring", "add", "25", "lunch", "-e", "week", "-s", "2026-12-25")
+    today["date"] = date(2027, 1, 1)
+    result = run("list", "--json")
+    assert "Added 2 recurring expenses" in result.stderr
+    assert len(json.loads(result.stdout)) == 2

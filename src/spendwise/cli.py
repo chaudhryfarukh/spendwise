@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 from collections.abc import Iterator
@@ -73,6 +74,7 @@ CurrencyOption = Annotated[
 ]
 TagFilter = Annotated[str | None, typer.Option("--tag", "-t", help="Only expenses with this tag.")]
 LimitOption = Annotated[int, typer.Option("--limit", "-n", min=1, help="Most recent N.")]
+JsonOption = Annotated[bool, typer.Option("--json", help="Print JSON instead of a table.")]
 
 
 @contextmanager
@@ -179,7 +181,32 @@ def add(
             err_console.print(warning)
 
 
-def _print_expenses(rows: list[Expense]) -> None:
+def _amount(money: Money) -> str:
+    # A string, because a JSON number is a float to most readers and "0.10" is not.
+    return f"{money.amount:f}"
+
+
+def _print_json(data: object) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _print_expenses(rows: list[Expense], as_json: bool = False) -> None:
+    if as_json:
+        _print_json(
+            [
+                {
+                    "id": expense.id,
+                    "date": expense.spent_on.isoformat(),
+                    "amount": _amount(expense.money),
+                    "currency": expense.money.currency,
+                    "category": expense.category,
+                    "note": expense.note,
+                    "tags": list(expense.tags),
+                }
+                for expense in rows
+            ]
+        )
+        return
     if not rows:
         console.print("No expenses found.")
         return
@@ -221,6 +248,7 @@ def list_command(
     currency: Annotated[str | None, typer.Option("--currency", help="Only this currency.")] = None,
     tag: TagFilter = None,
     limit: LimitOption = 50,
+    as_json: JsonOption = False,
 ) -> None:
     """List expenses, oldest first."""
     with _session() as (_, conn):
@@ -232,7 +260,7 @@ def list_command(
             tag=tag,
             limit=limit,
         )
-    _print_expenses(rows)
+    _print_expenses(rows, as_json)
 
 
 @app.command()
@@ -240,13 +268,14 @@ def search(
     text: Annotated[str, typer.Argument(help="Text to look for, e.g. careem.")],
     month: MonthOption = None,
     limit: LimitOption = 50,
+    as_json: JsonOption = False,
 ) -> None:
     """Find expenses whose note contains TEXT, ignoring case."""
     with _session() as (_, conn):
         rows = list_expenses(
             conn, month=parse_month(month) if month else None, note_contains=text, limit=limit
         )
-    _print_expenses(rows)
+    _print_expenses(rows, as_json)
 
 
 @app.command()
@@ -344,6 +373,45 @@ def _compare_table(result: MonthlyReport, previous: MonthlyReport, title: str) -
     return table
 
 
+def _report_json(
+    result: MonthlyReport, previous: MonthlyReport | None, tag: str | None, rates: Rates
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "month": f"{result.month:%Y-%m}",
+        "currency": result.currency,
+        "tag": tag,
+        "total": _amount(result.total),
+    }
+    converted = set(result.converted_from)
+    if previous is None:
+        data["categories"] = [
+            {
+                "category": category,
+                "amount": _amount(money),
+                "share": round(float(result.share(money)), 4),
+            }
+            for category, money in result.lines
+        ]
+    else:
+        converted.update(previous.converted_from)
+        data["previous_month"] = f"{previous.month:%Y-%m}"
+        data["previous_total"] = _amount(previous.total)
+        data["categories"] = [
+            {
+                "category": change.category,
+                "amount": _amount(change.current),
+                "share": round(float(result.share(change.current)), 4),
+                "previous": _amount(change.previous),
+                "change": _amount(change.change),
+                "change_ratio": None if change.ratio is None else round(float(change.ratio), 4),
+            }
+            for change in compare(result, previous)
+        ]
+    data["converted_from"] = sorted(converted)
+    data["rates_as_of"] = rates.as_of.isoformat()
+    return data
+
+
 @app.command()
 def report(
     month: MonthOption = None,
@@ -352,6 +420,7 @@ def report(
     with_previous: Annotated[
         bool, typer.Option("--compare", help="Compare with the month before.")
     ] = False,
+    as_json: JsonOption = False,
 ) -> None:
     """Spending per category for a month (default: this month), in one currency."""
     with _session() as (config, conn):
@@ -362,6 +431,9 @@ def report(
         previous = None
         if with_previous:
             previous = monthly_report(conn, previous_month(month_start), target, rates, tag=tag)
+    if as_json:
+        _print_json(_report_json(result, previous, normalize_tag(tag) if tag else None, rates))
+        return
     tagged = f" tagged {normalize_tag(tag)}" if tag else ""
     if previous is None:
         if not result.lines:

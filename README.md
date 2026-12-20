@@ -380,6 +380,46 @@ Converted from USD using rates as of 2026-12-20.
 Categories with spending only in the earlier month are listed last, at 0.00.
 `--compare` works with `--currency` and `--tag` as well.
 
+### JSON output
+
+`list`, `search` and `report` take `--json`, for scripts and `jq`. Amounts are
+strings, so `0.10` stays `0.10` in any language; shares are numbers rounded to
+four places. Notices such as "Added 2 recurring expenses" go to stderr and never
+mix with the JSON.
+
+```text
+$ spendwise report --month 2026-12 --tag jeddah --json
+{
+  "month": "2026-12",
+  "currency": "SAR",
+  "tag": "jeddah",
+  "total": "505.00",
+  "categories": [
+    {
+      "category": "hotel",
+      "amount": "380.00",
+      "share": 0.7525
+    },
+    {
+      "category": "eating out",
+      "amount": "85.00",
+      "share": 0.1683
+    },
+    {
+      "category": "transport",
+      "amount": "40.00",
+      "share": 0.0792
+    }
+  ],
+  "converted_from": [],
+  "rates_as_of": "2026-12-20"
+}
+```
+
+With `--compare`, each category also has `previous`, `change` and
+`change_ratio` (`null` when the category is new), and the report has
+`previous_month` and `previous_total`.
+
 ## Configuration
 
 | Setting                     | Where                                          |
