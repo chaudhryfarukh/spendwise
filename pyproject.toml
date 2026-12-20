@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "spendwise"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Command-line expense tracker with multi-currency reports, budgets and CSV import."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,6 +23,9 @@ dev = [
 
 [project.scripts]
 spendwise = "spendwise.cli:app"
+
+[tool.hatch.version]
+path = "src/spendwise/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/spendwise"]

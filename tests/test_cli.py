@@ -1,10 +1,12 @@
 import json
 from datetime import date
 from decimal import Decimal
+from importlib.metadata import version
 
 import pytest
 from typer.testing import CliRunner
 
+from spendwise import __version__
 from spendwise import rates as rates_module
 from spendwise.cli import app
 from spendwise.rates import Rates
@@ -629,3 +631,8 @@ def test_counts_of_one_are_singular(home, today):
     run("recurring", "add", "10", "gym", "--start", "2026-12-20")
     today["date"] = date(2027, 1, 20)
     assert "Added 1 recurring expense that came due." in run("list").stderr
+
+
+def test_version_matches_the_installed_package():
+    assert __version__ == version("spendwise")
+    assert run("--version").stdout == f"spendwise {__version__}\n"
