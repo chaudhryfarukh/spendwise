@@ -241,6 +241,16 @@ existing rates, and exits without touching the file. A response with a few bad
 values (a `null` for a currency the provider stopped quoting) still updates the
 rest; spendwise names the currencies it skipped and the ones it left as they were.
 
+When `report` has to convert with rates older than 30 days, it says so on
+stderr. With `as_of` set back to 2026-11-05 in `rates.toml`:
+
+```text
+$ spendwise report --month 2026-12 > /dev/null
+Exchange rates are 45 days old (as of 2026-11-05); run 'spendwise rates update'.
+```
+
+Change the limit with `rates_max_age_days` in `config.toml`; 0 turns it off.
+
 ### Export
 
 ```text
@@ -442,6 +452,7 @@ With `--compare`, each category also has `previous`, `change` and
 | Database file               | `db_path` in config, or `SPENDWISE_DB`         |
 | Rates file                  | `rates_path` in config                         |
 | Category rules, CSV formats | `[category_rules]`, `[import_formats.NAME]`    |
+| Warn about old rates after  | `rates_max_age_days` in config (30; 0 is off)  |
 
 Relative paths in `config.toml` are resolved against the config folder.
 
@@ -490,7 +501,8 @@ examples/       two sample bank statements
 - **Rates come from a file, not from an API call.** Reports work offline, give
   the same answer twice, and you can pin a rate yourself (SAR and AED are pegged
   to the dollar). The cost is that the rates can be stale. `rates show` prints the
-  date so that is visible.
+  date, and `report` and `rates show` warn when a conversion used rates older than
+  `rates_max_age_days` (30 by default).
 - **Plain `sqlite3`, no ORM.** There are five tables. The migrations are a list of
   SQL strings and a `schema_migrations` table. That is enough for this size, and
   each migration is easy to read.

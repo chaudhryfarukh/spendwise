@@ -29,6 +29,9 @@ base_currency = "USD"
 db_path = "spendwise.db"
 rates_path = "rates.toml"
 
+# Warn when a report converts with rates older than this many days. 0 turns it off.
+rates_max_age_days = 30
+
 # When importing bank statements, pick a category from the description.
 # Keys match case-insensitively anywhere in the description; first match wins.
 [category_rules]
@@ -52,6 +55,7 @@ class Config:
     rates_path: Path
     category_rules: dict[str, str] = field(default_factory=dict)
     import_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rates_max_age_days: int = 30
 
 
 def home_dir() -> Path:
@@ -86,6 +90,10 @@ def load_config(home: Path | None = None) -> Config:
     formats = data.get("import_formats", {})
     if not isinstance(formats, dict):
         raise ConfigError(f"{path}: import_formats must be a table")
+    max_age = data.get("rates_max_age_days", 30)
+    # bool is a subclass of int, and `true` is not a number of days.
+    if isinstance(max_age, bool) or not isinstance(max_age, int) or max_age < 0:
+        raise ConfigError(f"{path}: rates_max_age_days must be a whole number of days, 0 or more")
 
     db_path = os.environ.get(DB_ENV) or str(data.get("db_path", "spendwise.db"))
     config = Config(
@@ -96,6 +104,7 @@ def load_config(home: Path | None = None) -> Config:
         rates_path=home / Path(str(data.get("rates_path", "rates.toml"))).expanduser(),
         category_rules={key.casefold(): value for key, value in rules.items()},
         import_formats=formats,
+        rates_max_age_days=max_age,
     )
     if not config.rates_path.exists():
         starter = resources.files("spendwise").joinpath("default_rates.toml")

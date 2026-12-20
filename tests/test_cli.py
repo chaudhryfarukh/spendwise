@@ -571,3 +571,26 @@ def test_shell_completion_of_commands_and_categories(home):
 def test_completion_stays_quiet_when_config_is_broken(home):
     (home / "config.toml").write_text("base_currency = \n")
     assert complete("spendwise add 10 g") == []
+
+
+def test_old_rates_warn_only_when_something_was_converted(home, today):
+    run("add", "4200", "rent", "-d", "2026-12-01")
+    today["date"] = date(2027, 1, 15)  # the test rates are from 2026-12-01
+
+    assert "days old" not in run("report", "-m", "2026-12").stderr
+
+    run("add", "20", "coffee", "-c", "USD", "-d", "2026-12-03")
+    warning = run("report", "-m", "2026-12").stderr
+    assert "Exchange rates are 45 days old (as of 2026-12-01); run 'spendwise rates" in warning
+    assert "45 days old" in run("report", "-m", "2026-12", "--json").stderr
+    assert "45 days old" in run("rates", "show").stderr
+
+    today["date"] = date(2026, 12, 31)
+    assert "days old" not in run("report", "-m", "2026-12").stderr
+
+
+def test_old_rates_warning_can_be_turned_off(home, today):
+    (home / "config.toml").write_text('base_currency = "SAR"\nrates_max_age_days = 0\n')
+    run("add", "20", "coffee", "-c", "USD", "-d", "2026-12-03")
+    today["date"] = date(2027, 6, 1)
+    assert run("report", "-m", "2026-12").stderr == ""

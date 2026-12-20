@@ -49,6 +49,12 @@ def test_relative_and_absolute_paths(tmp_path):
     assert config.rates_path == tmp_path / "r.toml"
 
 
+def test_rates_max_age(tmp_path):
+    assert load_config(tmp_path / "default").rates_max_age_days == 30
+    (tmp_path / "config.toml").write_text("rates_max_age_days = 0\n")
+    assert load_config(tmp_path).rates_max_age_days == 0
+
+
 def test_category_rules_are_case_insensitive(tmp_path):
     (tmp_path / "config.toml").write_text('[category_rules]\n"CARREFOUR" = "groceries"\n')
     assert load_config(tmp_path).category_rules == {"carrefour": "groceries"}
@@ -60,6 +66,10 @@ def test_category_rules_are_case_insensitive(tmp_path):
         ('base_currency = "riyal"\n', "base_currency"),
         ("base_currency = \n", "config.toml"),
         ("[category_rules]\ncarrefour = 1\n", "category_rules"),
+        ("rates_max_age_days = -1\n", "rates_max_age_days"),
+        ('rates_max_age_days = "30"\n', "rates_max_age_days"),
+        ("rates_max_age_days = true\n", "rates_max_age_days"),
+        ("rates_max_age_days = 7.5\n", "rates_max_age_days"),
     ],
 )
 def test_invalid_config(tmp_path, body, message):

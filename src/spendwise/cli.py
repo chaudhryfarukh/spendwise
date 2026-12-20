@@ -136,6 +136,15 @@ def _month_or_current(month: str | None) -> date:
     return parse_month(month) if month else _today().replace(day=1)
 
 
+def _warn_if_rates_are_old(config: Config, rates: Rates) -> None:
+    age = (_today() - rates.as_of).days
+    if config.rates_max_age_days and age > config.rates_max_age_days:
+        err_console.print(
+            f"[yellow]Exchange rates are {age} days old[/yellow] (as of {rates.as_of});"
+            " run 'spendwise rates update'."
+        )
+
+
 def _budget_warning(conn: sqlite3.Connection, config: Config, expense: Expense) -> str | None:
     month = expense.spent_on.replace(day=1)
     try:
@@ -450,6 +459,8 @@ def report(
         previous = None
         if with_previous:
             previous = monthly_report(conn, previous_month(month_start), target, rates, tag=tag)
+    if result.converted_from or (previous and previous.converted_from):
+        _warn_if_rates_are_old(config, rates)
     if as_json:
         _print_json(_report_json(result, previous, normalize_tag(tag) if tag else None, rates))
         return
@@ -726,6 +737,7 @@ def rates_show() -> None:
         table.add_row(code, f"{value:f}")
     console.print(table)
     console.print(f"As of {rates.as_of}, source: {escape(rates.source)}")
+    _warn_if_rates_are_old(config, rates)
 
 
 @rates_app.command("update")
