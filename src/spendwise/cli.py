@@ -31,6 +31,7 @@ from spendwise.expenses import (
     list_categories,
     list_expenses,
     normalize_category,
+    normalize_tag,
     parse_date,
     parse_month,
     rename_category,
@@ -59,6 +60,7 @@ MonthOption = Annotated[str | None, typer.Option("--month", "-m", help="Month as
 CurrencyOption = Annotated[
     str | None, typer.Option("--currency", "-c", help="ISO code, e.g. SAR. Defaults to base.")
 ]
+TagFilter = Annotated[str | None, typer.Option("--tag", "-t", help="Only expenses with this tag.")]
 
 
 @contextmanager
@@ -82,6 +84,8 @@ def _describe(expense: Expense) -> str:
     text = f"#{expense.id} {expense.spent_on} {expense.money} {expense.category}"
     if expense.note:
         text += f" ({expense.note})"
+    if expense.tags:
+        text += " tags: " + ", ".join(expense.tags)
     return escape(text)
 
 
@@ -132,12 +136,16 @@ def add(
         str | None, typer.Option("--date", "-d", help="YYYY-MM-DD. Defaults to today.")
     ] = None,
     note: Annotated[str, typer.Option("--note", "-n", help="Free text, e.g. the shop.")] = "",
+    tags: Annotated[
+        list[str] | None, typer.Option("--tag", "-t", help="Tag, e.g. trip. Repeat for more.")
+    ] = None,
 ) -> None:
     """Record an expense."""
     with _session() as (config, conn):
         money = Money.parse(amount, currency or config.base_currency)
         spent_on = parse_date(on) if on else date.today()
-        expense = get_expense(conn, add_expense(conn, spent_on, money, category, note.strip()))
+        expense_id = add_expense(conn, spent_on, money, category, note.strip(), tags=tags or ())
+        expense = get_expense(conn, expense_id)
         console.print(f"Added {_describe(expense)}")
         warning = _budget_warning(conn, config, expense)
         if warning:
@@ -149,6 +157,7 @@ def list_command(
     month: MonthOption = None,
     category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
     currency: Annotated[str | None, typer.Option("--currency", help="Only this currency.")] = None,
+    tag: TagFilter = None,
     limit: Annotated[int, typer.Option("--limit", "-n", min=1, help="Most recent N.")] = 50,
 ) -> None:
     """List expenses, oldest first."""
@@ -158,6 +167,7 @@ def list_command(
             month=parse_month(month) if month else None,
             category=category,
             currency=currency_code(currency) if currency else None,
+            tag=tag,
             limit=limit,
         )
     if not rows:
@@ -171,16 +181,23 @@ def list_command(
     table.add_column("Amount", justify="right")
     table.add_column("")
     table.add_column("Note")
+    # Most people never tag anything; an always-empty column would only waste width.
+    show_tags = any(expense.tags for expense in rows)
+    if show_tags:
+        table.add_column("Tags")
     totals: dict[str, Money] = {}
     for expense in rows:
-        table.add_row(
+        cells = [
             str(expense.id),
             expense.spent_on.isoformat(),
             escape(expense.category),
             expense.money.format(),
             expense.money.currency,
             escape(expense.note),
-        )
+        ]
+        if show_tags:
+            cells.append(escape(" ".join(expense.tags)))
+        table.add_row(*cells)
         code = expense.money.currency
         totals[code] = totals.get(code, Money(0, code)) + expense.money
     console.print(table)
@@ -195,10 +212,12 @@ def edit(
     on: Annotated[str | None, typer.Option("--date", "-d")] = None,
     category: Annotated[str | None, typer.Option("--category")] = None,
     note: Annotated[str | None, typer.Option("--note", "-n")] = None,
+    tags: Annotated[list[str] | None, typer.Option("--tag", "-t", help="Add a tag.")] = None,
+    untags: Annotated[list[str] | None, typer.Option("--untag", help="Remove a tag.")] = None,
 ) -> None:
     """Change one or more fields of an expense."""
-    if all(value is None for value in (amount, currency, on, category, note)):
-        raise typer.BadParameter("nothing to change; pass --amount, --date, --category, etc.")
+    if all(value is None for value in (amount, currency, on, category, note, tags, untags)):
+        raise typer.BadParameter("nothing to change; pass --amount, --date, --tag, etc.")
     with _session() as (_, conn):
         current = get_expense(conn, expense_id)
         money = None
@@ -212,6 +231,8 @@ def edit(
             money=money,
             category=category,
             note=note.strip() if note is not None else None,
+            add_tags=tags or (),
+            remove_tags=untags or (),
         )
         console.print(f"Updated {_describe(updated)}")
 
@@ -232,19 +253,21 @@ def delete(
 
 
 @app.command()
-def report(month: MonthOption = None, currency: CurrencyOption = None) -> None:
+def report(
+    month: MonthOption = None, currency: CurrencyOption = None, tag: TagFilter = None
+) -> None:
     """Spending per category for a month (default: this month), in one currency."""
     with _session() as (config, conn):
         rates = load_rates(config.rates_path)
         target = currency_code(currency) if currency else config.base_currency
-        result = monthly_report(conn, _month_or_current(month), target, rates)
+        result = monthly_report(conn, _month_or_current(month), target, rates, tag=tag)
+    tagged = f" tagged {normalize_tag(tag)}" if tag else ""
     if not result.lines:
-        console.print(f"No expenses in {result.month:%B %Y}.")
+        console.print(escape(f"No expenses{tagged} in {result.month:%B %Y}."))
         return
 
-    table = Table(
-        title=f"{result.month:%B %Y} in {result.currency}", box=box.SIMPLE_HEAD, show_footer=True
-    )
+    title = f"{result.month:%B %Y} in {result.currency}{tagged}"
+    table = Table(title=escape(title), box=box.SIMPLE_HEAD, show_footer=True)
     table.add_column("Category", footer="Total")
     table.add_column("Amount", justify="right", footer=result.total.format())
     table.add_column("Share", justify="right", footer="100%")
@@ -331,13 +354,16 @@ def export(
     ] = None,
     month: MonthOption = None,
     category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
+    tag: TagFilter = None,
     excel: Annotated[
         bool, typer.Option("--excel", help="Add a BOM so Excel shows Arabic text correctly.")
     ] = False,
 ) -> None:
     """Export expenses as CSV, in the format `import --format spendwise` reads."""
     with _session() as (_, conn):
-        rows = list_expenses(conn, month=parse_month(month) if month else None, category=category)
+        rows = list_expenses(
+            conn, month=parse_month(month) if month else None, category=category, tag=tag
+        )
     if output is None:
         write_csv(sys.stdout, rows)
         return

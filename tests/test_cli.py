@@ -315,3 +315,43 @@ def test_budget_on_a_new_category_says_so(home):
     assert run("budget", "set", "eating out", "600").stderr == ""
     result = run("budget", "set", "eating-out", "600")
     assert "'eating-out' is a new category" in result.stderr
+
+
+def test_tags_on_add_edit_and_list(home):
+    added = run("add", "120", "eating out", "-d", "2026-12-05", "-t", "Work", "--tag", "#client")
+    assert "Added #1 2026-12-05 120.00 SAR eating out tags: client, work" in added.stdout
+    run("add", "30", "coffee", "-d", "2026-12-06")
+
+    listing = run("list").stdout
+    assert "Tags" in listing
+    assert "client work" in listing
+    assert "1 expenses, total 120.00 SAR" in run("list", "--tag", "work").stdout
+
+    edited = run("edit", "1", "--untag", "client", "--tag", "trip").stdout
+    assert "tags: trip, work" in edited
+    assert "has no tag 'client'" in run("edit", "1", "--untag", "client", expect=1).stderr
+    assert "one word" in run("add", "5", "coffee", "-t", "two words", expect=1).stderr
+
+
+def test_list_hides_tags_column_when_nothing_is_tagged(home):
+    run("add", "30", "coffee", "-d", "2026-12-06")
+    assert "Tags" not in run("list").stdout
+
+
+def test_report_and_export_for_one_tag(home):
+    run("add", "900", "hotel", "-d", "2026-12-01", "-t", "trip")
+    run("add", "40", "coffee", "-c", "USD", "-d", "2026-12-02", "-t", "trip")
+    run("add", "4200", "rent", "-d", "2026-12-03")
+
+    result = run("report", "-m", "2026-12", "--tag", "trip").stdout
+    assert "December 2026 in SAR tagged trip" in result
+    assert "rent" not in result
+    rows = {line.split()[0]: line.split()[1:] for line in result.splitlines() if "%" in line}
+    assert rows["Total"] == ["1,050.00", "100%"]
+    assert (
+        "No expenses tagged work in December 2026"
+        in run("report", "-m", "2026-12", "-t", "work").stdout
+    )
+
+    exported = run("export", "--tag", "trip").stdout.splitlines()
+    assert len(exported) == 3

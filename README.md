@@ -80,7 +80,7 @@ $ spendwise list --month 2026-12
 14 expenses, total 7,176.29 SAR, 12.00 USD
 ```
 
-`list` also takes `--category`, `--currency` and `--limit`. `edit ID --amount ...`
+`list` also takes `--category`, `--currency`, `--tag` and `--limit`. `edit ID --amount ...`
 changes fields of an expense, `delete ID` removes one (it asks first unless you pass
 `--yes`), and `categories rename OLD NEW` renames a category. If NEW already exists,
 the two are merged.
@@ -241,6 +241,48 @@ date,amount,currency,category,note
 `--output FILE` writes to a file. `--excel` adds a byte order mark so Excel shows
 Arabic text correctly. The output can be read back with `import --format spendwise`.
 
+### Tags
+
+A category says what the money was for; a tag groups expenses across categories,
+such as one trip or one client. Tags are single words. `--tag` can be repeated,
+and `edit` adds tags with `--tag` and removes them with `--untag`.
+
+```text
+$ spendwise add 380 hotel --date 2026-12-17 --note "Jeddah Hilton" --tag work --tag jeddah
+Added #16 2026-12-17 380.00 SAR hotel (Jeddah Hilton) tags: jeddah, work
+
+$ spendwise add 85 "eating out" --date 2026-12-17 --note "Al Baik" --tag jeddah
+Added #17 2026-12-17 85.00 SAR eating out (Al Baik) tags: jeddah
+
+$ spendwise add 40 transport --date 2026-12-18 --note "Careem to airport"
+Added #18 2026-12-18 40.00 SAR transport (Careem to airport)
+
+$ spendwise edit 18 --tag jeddah --tag work
+Updated #18 2026-12-18 40.00 SAR transport (Careem to airport) tags: jeddah, work
+
+$ spendwise list --tag jeddah
+
+  ID   Date         Category     Amount         Note                Tags
+ ───────────────────────────────────────────────────────────────────────────────
+  16   2026-12-17   hotel        380.00   SAR   Jeddah Hilton       jeddah work
+  17   2026-12-17   eating out    85.00   SAR   Al Baik             jeddah
+  18   2026-12-18   transport     40.00   SAR   Careem to airport   jeddah work
+
+3 expenses, total 505.00 SAR
+
+$ spendwise report --month 2026-12 --tag work
+               December 2026 in SAR tagged work
+
+  Category    Amount   Share
+ ─────────────────────────────────────────────────────────────
+  hotel       380.00   90.5%   ██████████████████████████████
+  transport    40.00    9.5%   ███
+
+  Total       420.00    100%
+```
+
+`export` takes `--tag` too, but the CSV has no tags column yet.
+
 ## Configuration
 
 | Setting                     | Where                                          |
@@ -317,6 +359,8 @@ examples/       two sample bank statements
 - Credits (salary, refunds) are skipped on import. spendwise tracks spending, not
   income.
 - Category rules are plain substring matches.
+- Exported CSV files leave out tags, so a round trip through `export` and
+  `import` loses them.
 - It is meant for one person on one machine. Two commands running at the same
   time rely on SQLite's file locking.
 
