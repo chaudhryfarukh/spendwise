@@ -34,6 +34,7 @@ from spendwise.expenses import (
 )
 from spendwise.money import Money, currency_code
 from spendwise.rates import Rates, fetch_rates, load_rates, save_rates
+from spendwise.report import bar, monthly_report
 
 app = typer.Typer(
     help="Track personal expenses from the command line.",
@@ -224,6 +225,38 @@ def delete(
             typer.confirm(prompt, abort=True)
         delete_expense(conn, expense_id)
         console.print(f"Deleted {_describe(expense)}")
+
+
+@app.command()
+def report(month: MonthOption = None, currency: CurrencyOption = None) -> None:
+    """Spending per category for a month (default: this month), in one currency."""
+    with _session() as (config, conn):
+        rates = load_rates(config.rates_path)
+        target = currency_code(currency) if currency else config.base_currency
+        result = monthly_report(conn, _month_or_current(month), target, rates)
+    if not result.lines:
+        console.print(f"No expenses in {result.month:%B %Y}.")
+        return
+
+    table = Table(
+        title=f"{result.month:%B %Y} in {result.currency}", box=box.SIMPLE_HEAD, show_footer=True
+    )
+    table.add_column("Category", footer="Total")
+    table.add_column("Amount", justify="right", footer=result.total.format())
+    table.add_column("Share", justify="right", footer="100%")
+    table.add_column("")
+    largest = result.lines[0][1].minor
+    for category, money in result.lines:
+        table.add_row(
+            escape(category),
+            money.format(),
+            f"{result.share(money):.1%}",
+            bar(money.minor, largest),
+        )
+    console.print(table)
+    if result.converted_from:
+        sources = ", ".join(result.converted_from)
+        console.print(f"Converted from {sources} using rates as of {rates.as_of}.")
 
 
 @categories_app.callback(invoke_without_command=True)

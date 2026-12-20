@@ -204,3 +204,27 @@ def test_budget_remove(home):
     run("budget", "set", "groceries", "1000")
     assert "Removed the budget for groceries" in run("budget", "remove", "Groceries").stdout
     assert "no budget for 'groceries'" in run("budget", "remove", "groceries", expect=1).stderr
+
+
+def test_report(home):
+    run("add", "4200", "rent", "-d", "2026-12-01")
+    run("add", "80", "transport", "-c", "USD", "-d", "2026-12-03")
+    run("add", "120", "transport", "-c", "AED", "-d", "2026-12-06")
+
+    result = run("report", "-m", "2026-12").stdout
+    assert "December 2026 in SAR" in result
+    rows = {line.split()[0]: line.split()[1:] for line in result.splitlines() if "%" in line}
+    assert rows["rent"][:2] == ["4,200.00", "90.9%"]
+    assert rows["transport"][:2] == ["422.53", "9.1%"]  # 300.00 + 122.53
+    assert rows["Total"] == ["4,622.53", "100%"]
+    assert "Converted from AED, USD using rates as of 2026-12-01." in result
+
+
+def test_report_in_another_currency_and_missing_rate(home):
+    run("add", "375", "rent", "-d", "2026-12-01")
+    assert "375.00" not in run("report", "-m", "2026-12", "-c", "usd").stdout
+    assert "100.00" in run("report", "-m", "2026-12", "-c", "usd").stdout
+    assert (
+        "no exchange rate for CAD" in run("report", "-m", "2026-12", "-c", "CAD", expect=1).stderr
+    )
+    assert "No expenses in October 2026" in run("report", "-m", "2026-10").stdout
