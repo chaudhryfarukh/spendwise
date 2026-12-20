@@ -537,3 +537,33 @@ def test_json_stdout_stays_clean_when_recurring_expenses_are_added(home, today):
     result = run("list", "--json")
     assert "Added 2 recurring expenses" in result.stderr
     assert len(json.loads(result.stdout)) == 2
+
+
+def complete(line):
+    """What bash completion would offer for the last word of `line`."""
+    words = line.split(" ")
+    env = {
+        "_SPENDWISE_COMPLETE": "complete_bash",
+        "COMP_WORDS": line,
+        "COMP_CWORD": str(len(words) - 1),
+    }
+    result = CliRunner().invoke(app, [], prog_name="spendwise", env=env)
+    assert result.exit_code == 0, result.output
+    return [line for line in result.output.splitlines() if line]
+
+
+def test_shell_completion_of_commands_and_categories(home):
+    assert "--install-completion" in run("--help").stdout
+    assert complete("spendwise rec") == ["recurring"]
+
+    run("add", "10", "groceries")
+    run("add", "10", "gifts")
+    run("add", "10", "eating out")
+    assert complete("spendwise add 10 g") == ["gifts", "groceries"]
+    assert complete("spendwise list --category e") == ["eating out"]
+    assert complete("spendwise budget set ") == ["eating out", "gifts", "groceries"]
+
+
+def test_completion_stays_quiet_when_config_is_broken(home):
+    (home / "config.toml").write_text("base_currency = \n")
+    assert complete("spendwise add 10 g") == []

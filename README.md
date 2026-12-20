@@ -33,6 +33,17 @@ paths). To try it without touching real data, point it at a scratch folder:
 export SPENDWISE_HOME=$(mktemp -d)
 ```
 
+Tab completion for bash, zsh, fish and PowerShell comes from Typer:
+
+```bash
+spendwise --install-completion   # then open a new shell
+spendwise --show-completion      # or print the script and install it yourself
+```
+
+Besides commands and options, it completes category names from your own
+database (`spendwise add 12 gr<TAB>`). A name with a space in it still needs
+quotes around it.
+
 ## Usage
 
 Everything below is real output, from a run with `base_currency = "SAR"` and the

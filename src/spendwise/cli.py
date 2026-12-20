@@ -51,11 +51,7 @@ from spendwise.recurring import (
 )
 from spendwise.report import CategoryChange, MonthlyReport, bar, compare, monthly_report
 
-app = typer.Typer(
-    help="Track personal expenses from the command line.",
-    no_args_is_help=True,
-    add_completion=False,
-)
+app = typer.Typer(help="Track personal expenses from the command line.", no_args_is_help=True)
 categories_app = typer.Typer(help="List and rename categories.")
 budget_app = typer.Typer(help="Monthly spending limits per category.", no_args_is_help=True)
 rates_app = typer.Typer(help="Show or refresh exchange rates.", no_args_is_help=True)
@@ -68,9 +64,27 @@ app.add_typer(recurring_app, name="recurring")
 console = Console()
 err_console = Console(stderr=True)
 
+
+def _complete_category(incomplete: str) -> list[str]:
+    """Category names from the database, for shell completion."""
+    try:
+        config = load_config()
+        with open_db(config.db_path) as conn:
+            names = [name for name, _ in list_categories(conn)]
+    except (SpendwiseError, sqlite3.Error, OSError):
+        # Anything printed here would land in the middle of the user's command line.
+        return []
+    return [name for name in names if name.startswith(incomplete)]
+
+
 MonthOption = Annotated[str | None, typer.Option("--month", "-m", help="Month as YYYY-MM.")]
 CurrencyOption = Annotated[
     str | None, typer.Option("--currency", "-c", help="ISO code, e.g. SAR. Defaults to base.")
+]
+CategoryArgument = Annotated[str, typer.Argument(autocompletion=_complete_category)]
+CategoryFilter = Annotated[
+    str | None,
+    typer.Option("--category", help="Only this category.", autocompletion=_complete_category),
 ]
 TagFilter = Annotated[str | None, typer.Option("--tag", "-t", help="Only expenses with this tag.")]
 LimitOption = Annotated[int, typer.Option("--limit", "-n", min=1, help="Most recent N.")]
@@ -159,7 +173,10 @@ def main(
 @app.command()
 def add(
     amount: Annotated[str, typer.Argument(help="Amount, e.g. 45.50 or 1,250.")],
-    category: Annotated[str, typer.Argument(help="Category; created if it is new.")],
+    category: Annotated[
+        str,
+        typer.Argument(help="Category; created if it is new.", autocompletion=_complete_category),
+    ],
     currency: CurrencyOption = None,
     on: Annotated[
         str | None, typer.Option("--date", "-d", help="YYYY-MM-DD. Defaults to today.")
@@ -244,7 +261,7 @@ def _print_expenses(rows: list[Expense], as_json: bool = False) -> None:
 @app.command("list")
 def list_command(
     month: MonthOption = None,
-    category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
+    category: CategoryFilter = None,
     currency: Annotated[str | None, typer.Option("--currency", help="Only this currency.")] = None,
     tag: TagFilter = None,
     limit: LimitOption = 50,
@@ -284,7 +301,9 @@ def edit(
     amount: Annotated[str | None, typer.Option("--amount", "-a")] = None,
     currency: Annotated[str | None, typer.Option("--currency", "-c")] = None,
     on: Annotated[str | None, typer.Option("--date", "-d")] = None,
-    category: Annotated[str | None, typer.Option("--category")] = None,
+    category: Annotated[
+        str | None, typer.Option("--category", autocompletion=_complete_category)
+    ] = None,
     note: Annotated[str | None, typer.Option("--note", "-n")] = None,
     tags: Annotated[list[str] | None, typer.Option("--tag", "-t", help="Add a tag.")] = None,
     untags: Annotated[list[str] | None, typer.Option("--untag", help="Remove a tag.")] = None,
@@ -521,7 +540,7 @@ def export(
         Path | None, typer.Option("--output", "-o", help="File to write. Default: stdout.")
     ] = None,
     month: MonthOption = None,
-    category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
+    category: CategoryFilter = None,
     tag: TagFilter = None,
     excel: Annotated[
         bool, typer.Option("--excel", help="Add a BOM so Excel shows Arabic text correctly.")
@@ -559,7 +578,7 @@ def categories(ctx: typer.Context) -> None:
 
 
 @categories_app.command("rename")
-def rename(old: str, new: str) -> None:
+def rename(old: CategoryArgument, new: str) -> None:
     """Rename a category. Renaming onto an existing one merges them."""
     with _session() as (_, conn):
         merged = rename_category(conn, old, new)
@@ -570,7 +589,7 @@ def rename(old: str, new: str) -> None:
 
 @budget_app.command("set")
 def budget_set(
-    category: str,
+    category: CategoryArgument,
     amount: Annotated[str, typer.Argument(help="Monthly limit, e.g. 1500.")],
     currency: CurrencyOption = None,
 ) -> None:
@@ -587,7 +606,7 @@ def budget_set(
 
 
 @budget_app.command("remove")
-def budget_remove(category: str) -> None:
+def budget_remove(category: CategoryArgument) -> None:
     """Remove the budget for a category."""
     with _session() as (_, conn):
         remove_budget(conn, category)
@@ -627,7 +646,7 @@ def budget_show(month: MonthOption = None) -> None:
 @recurring_app.command("add")
 def recurring_add(
     amount: Annotated[str, typer.Argument(help="Amount each time, e.g. 4200.")],
-    category: str,
+    category: CategoryArgument,
     every: Annotated[Every, typer.Option("--every", "-e", help="How often.")] = Every.month,
     start: Annotated[
         str | None, typer.Option("--start", "-s", help="First date, YYYY-MM-DD. Default: today.")
