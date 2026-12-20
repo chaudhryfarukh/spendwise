@@ -46,9 +46,10 @@ quotes around it.
 
 ## Usage
 
-Everything below is real output, from a run with `base_currency = "SAR"` and the
-config shown in [Importing bank statements](#importing-bank-statements). The
-terminal was 100 columns wide.
+Everything below is real output, from one run on 2026-12-20 (recurring expenses
+depend on the date) with `base_currency = "SAR"` and the config shown in
+[Importing bank statements](#importing-bank-statements). The terminal was 100
+columns wide.
 
 ### Adding and listing expenses
 
@@ -486,7 +487,7 @@ flowchart LR
 
 ```text
 src/spendwise/
-  cli.py        commands and tables; each command is one transaction
+  cli.py        commands and tables; one transaction per command
   money.py      Money type: integer minor units, strict parsing
   rates.py      rates.toml, currency conversion, online refresh
   db.py         SQLite connection and migrations
@@ -494,7 +495,7 @@ src/spendwise/
   recurring.py  recurring rules and adding the expenses that came due
   budgets.py    monthly budgets and their status
   report.py     monthly summary and the text bar chart
-  csvio.py      CSV formats, duplicate detection on import, export
+  csvio.py      CSV formats and their detection, duplicate checks on import, export
   config.py     config.toml and environment overrides
   errors.py     errors shown to the user without a traceback
 tests/          pytest; CLI tests use Typer's CliRunner on a temp folder
@@ -539,6 +540,13 @@ examples/       two sample bank statements
 - Credits (salary, refunds) are skipped on import. spendwise tracks spending, not
   income.
 - Category rules are plain substring matches.
+- Recurring expenses are added when they come due and a command runs. A report
+  for next month does not include the rent that is not due yet, and a rule cannot
+  carry tags.
+- Search looks at notes only, and it does not treat Arabic letter variants such
+  as `أ` and `ا`, or `ة` and `ه`, as the same letter.
+- Only `report` and `rates show` warn about old rates; `budget show` and the
+  budget check in `add` convert without a warning.
 - It is meant for one person on one machine. Two commands running at the same
   time rely on SQLite's file locking.
 
@@ -567,10 +575,10 @@ examples/       two sample bank statements
   normalisation (NFKC) and `casefold()`, and uses `instr()` instead of `LIKE` so
   that `50%` is not a wildcard.
 - **Python's `sqlite3` starts a transaction at the first `INSERT`, not at the
-  `SELECT` before it.** Two commands started together each read "3 recurring
-  expenses due", and each added all three. A threading test caught it. Adding due
-  expenses now begins with `BEGIN IMMEDIATE`, which takes the write lock before
-  reading, so the second command waits and then finds nothing left to add.
+  `SELECT` before it.** In a threading test, four commands started together each
+  read the same recurring rule, and each added all twelve expenses that were due.
+  Adding due expenses now begins with `BEGIN IMMEDIATE`, which takes the write
+  lock before reading, so the other commands wait and then find nothing to add.
 - **Rich treats `[text]` as markup**, so a note like `[gift]` would vanish from a
   table. Anything the user typed is escaped before printing.
 
@@ -578,6 +586,7 @@ examples/       two sample bank statements
 
 - Store the rate used with each expense, so old reports don't change when rates do.
 - Undo the last import (needs an import batch table).
+- Spot an imported row that matches a recurring or hand-typed expense.
 
 ## Development
 
