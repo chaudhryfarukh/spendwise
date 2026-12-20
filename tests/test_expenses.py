@@ -1,0 +1,139 @@
+from datetime import date
+
+import pytest
+
+from spendwise.errors import MoneyError, NotFoundError, SpendwiseError
+from spendwise.expenses import (
+    add_expense,
+    delete_expense,
+    get_expense,
+    list_categories,
+    list_expenses,
+    month_range,
+    monthly_totals,
+    normalize_category,
+    parse_month,
+    rename_category,
+    update_expense,
+)
+from spendwise.money import Money
+
+
+def sar(text):
+    return Money.parse(text, "SAR")
+
+
+def test_add_and_get(conn):
+    expense_id = add_expense(conn, date(2026, 12, 3), sar("45.50"), "Groceries", "Tamimi")
+    expense = get_expense(conn, expense_id)
+    assert expense.money == Money(4550, "SAR")
+    assert expense.category == "groceries"
+    assert expense.note == "Tamimi"
+
+
+def test_add_rejects_zero_and_negative(conn):
+    with pytest.raises(MoneyError):
+        add_expense(conn, date(2026, 12, 3), sar("0"), "groceries")
+    with pytest.raises(MoneyError):
+        add_expense(conn, date(2026, 12, 3), sar("-5"), "groceries")
+
+
+def test_category_names_are_normalised():
+    assert normalize_category("  Eating   Out ") == "eating out"
+    assert normalize_category("ÉPICERIE") == "épicerie"
+    assert normalize_category("مطاعم") == "مطاعم"
+    with pytest.raises(SpendwiseError):
+        normalize_category("   ")
+
+
+def test_same_category_regardless_of_case(conn):
+    add_expense(conn, date(2026, 12, 1), sar("10"), "Transport")
+    add_expense(conn, date(2026, 12, 2), sar("20"), "TRANSPORT ")
+    assert list_categories(conn) == [("transport", 2)]
+
+
+def test_month_range_crosses_the_year():
+    assert month_range(date(2026, 12, 15)) == ("2026-12-01", "2027-01-01")
+    assert month_range(date(2027, 2, 1)) == ("2027-02-01", "2027-03-01")
+
+
+def test_parse_month_rejects_other_formats():
+    assert parse_month("2026-12") == date(2026, 12, 1)
+    for bad in ["12/2026", "2026-13", "december"]:
+        with pytest.raises(SpendwiseError):
+            parse_month(bad)
+
+
+def test_list_filters(conn):
+    add_expense(conn, date(2026, 11, 30), sar("1"), "rent")
+    add_expense(conn, date(2026, 12, 1), sar("2"), "groceries")
+    add_expense(conn, date(2026, 12, 31), Money.parse("3", "USD"), "groceries")
+    add_expense(conn, date(2027, 1, 1), sar("4"), "groceries")
+
+    december = list_expenses(conn, month=date(2026, 12, 1))
+    assert [e.money.minor for e in december] == [200, 300]
+    assert len(list_expenses(conn, category="Groceries")) == 3
+    assert len(list_expenses(conn, currency="USD")) == 1
+    assert list_expenses(conn, category="unknown") == []
+
+
+def test_list_limit_keeps_most_recent_in_date_order(conn):
+    for day in (5, 1, 3):
+        add_expense(conn, date(2026, 12, day), sar("1"), "coffee")
+    recent = list_expenses(conn, limit=2)
+    assert [e.spent_on.day for e in recent] == [3, 5]
+
+
+def test_update_changes_only_given_fields(conn):
+    expense_id = add_expense(conn, date(2026, 12, 3), sar("45"), "groceries", "Tamimi")
+    updated = update_expense(conn, expense_id, money=sar("50"), category="eating out")
+    assert updated.money == sar("50")
+    assert updated.category == "eating out"
+    assert updated.note == "Tamimi"
+    assert updated.spent_on == date(2026, 12, 3)
+
+    cleared = update_expense(conn, expense_id, note="")
+    assert cleared.note == ""
+
+
+def test_update_and_delete_unknown_id(conn):
+    with pytest.raises(NotFoundError):
+        update_expense(conn, 42, note="x")
+    with pytest.raises(NotFoundError):
+        delete_expense(conn, 42)
+
+
+def test_delete(conn):
+    expense_id = add_expense(conn, date(2026, 12, 3), sar("45"), "groceries")
+    assert delete_expense(conn, expense_id).id == expense_id
+    assert list_expenses(conn) == []
+
+
+def test_rename_category(conn):
+    add_expense(conn, date(2026, 12, 3), sar("45"), "grocery")
+    assert rename_category(conn, "grocery", "Groceries") is False
+    assert list_categories(conn) == [("groceries", 1)]
+
+
+def test_rename_onto_existing_category_merges(conn):
+    add_expense(conn, date(2026, 12, 3), sar("45"), "grocery")
+    add_expense(conn, date(2026, 12, 4), sar("30"), "groceries")
+    assert rename_category(conn, "grocery", "groceries") is True
+    assert list_categories(conn) == [("groceries", 2)]
+
+
+def test_rename_unknown_category(conn):
+    with pytest.raises(NotFoundError):
+        rename_category(conn, "nope", "other")
+
+
+def test_monthly_totals_per_category_and_currency(conn):
+    add_expense(conn, date(2026, 12, 1), sar("10.10"), "groceries")
+    add_expense(conn, date(2026, 12, 2), sar("20.20"), "groceries")
+    add_expense(conn, date(2026, 12, 2), Money.parse("5", "USD"), "groceries")
+    add_expense(conn, date(2026, 11, 2), sar("999"), "groceries")
+
+    assert monthly_totals(conn, date(2026, 12, 1)) == [
+        ("groceries", Money(3030, "SAR")),
+        ("groceries", Money(500, "USD")),
+    ]
