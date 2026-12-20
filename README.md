@@ -1,6 +1,6 @@
 # spendwise
 
-[![CI](https://github.com/OWNER/spendwise/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/spendwise/actions/workflows/ci.yml)
+[![CI](https://github.com/chaudhryfarukh/spendwise/actions/workflows/ci.yml/badge.svg)](https://github.com/chaudhryfarukh/spendwise/actions/workflows/ci.yml)
 
 A command-line expense tracker for people who spend in more than one currency.
 It keeps expenses in a local SQLite file, imports bank statement CSVs, warns when
@@ -17,7 +17,7 @@ sync. Your data is a file on your own machine.
 Needs Python 3.11 or newer.
 
 ```bash
-git clone https://github.com/OWNER/spendwise.git
+git clone https://github.com/chaudhryfarukh/spendwise.git
 cd spendwise
 python -m venv .venv
 source .venv/bin/activate
