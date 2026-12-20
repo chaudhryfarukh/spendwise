@@ -39,6 +39,14 @@ from spendwise.expenses import (
 )
 from spendwise.money import Money, currency_code
 from spendwise.rates import Rates, fetch_rates, load_rates, save_rates
+from spendwise.recurring import (
+    Every,
+    add_due,
+    add_recurring,
+    get_recurring,
+    list_recurring,
+    remove_recurring,
+)
 from spendwise.report import bar, monthly_report
 
 app = typer.Typer(
@@ -49,9 +57,11 @@ app = typer.Typer(
 categories_app = typer.Typer(help="List and rename categories.")
 budget_app = typer.Typer(help="Monthly spending limits per category.", no_args_is_help=True)
 rates_app = typer.Typer(help="Show or refresh exchange rates.", no_args_is_help=True)
+recurring_app = typer.Typer(help="Expenses that repeat, like rent.", no_args_is_help=True)
 app.add_typer(categories_app, name="categories")
 app.add_typer(budget_app, name="budget")
 app.add_typer(rates_app, name="rates")
+app.add_typer(recurring_app, name="recurring")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -73,10 +83,25 @@ def _user_errors() -> Iterator[None]:
         raise typer.Exit(1) from None
 
 
+def _today() -> date:
+    # One place to fake the date in tests.
+    return date.today()
+
+
+def _add_due_recurring(config: Config) -> None:
+    # A transaction of its own, so a command that fails or rolls back (import
+    # --dry-run) does not take the recurring expenses with it.
+    with open_db(config.db_path, immediate=True) as conn:
+        added = add_due(conn, _today())
+    if added:
+        err_console.print(f"Added {len(added)} recurring expenses that came due.")
+
+
 @contextmanager
 def _session() -> Iterator[tuple[Config, sqlite3.Connection]]:
     with _user_errors():
         config = load_config()
+        _add_due_recurring(config)
         with open_db(config.db_path) as conn:
             yield config, conn
 
@@ -91,7 +116,7 @@ def _describe(expense: Expense) -> str:
 
 
 def _month_or_current(month: str | None) -> date:
-    return parse_month(month) if month else date.today().replace(day=1)
+    return parse_month(month) if month else _today().replace(day=1)
 
 
 def _budget_warning(conn: sqlite3.Connection, config: Config, expense: Expense) -> str | None:
@@ -144,7 +169,7 @@ def add(
     """Record an expense."""
     with _session() as (config, conn):
         money = Money.parse(amount, currency or config.base_currency)
-        spent_on = parse_date(on) if on else date.today()
+        spent_on = parse_date(on) if on else _today()
         expense_id = add_expense(conn, spent_on, money, category, note.strip(), tags=tags or ())
         expense = get_expense(conn, expense_id)
         console.print(f"Added {_describe(expense)}")
@@ -473,6 +498,76 @@ def budget_show(month: MonthOption = None) -> None:
             styles[status.state],
         )
     console.print(table)
+
+
+@recurring_app.command("add")
+def recurring_add(
+    amount: Annotated[str, typer.Argument(help="Amount each time, e.g. 4200.")],
+    category: str,
+    every: Annotated[Every, typer.Option("--every", "-e", help="How often.")] = Every.month,
+    start: Annotated[
+        str | None, typer.Option("--start", "-s", help="First date, YYYY-MM-DD. Default: today.")
+    ] = None,
+    currency: CurrencyOption = None,
+    note: Annotated[str, typer.Option("--note", "-n", help="Free text, e.g. the landlord.")] = "",
+) -> None:
+    """Add an expense that repeats every week or month from a start date."""
+    with _session() as (config, conn):
+        money = Money.parse(amount, currency or config.base_currency)
+        start_on = parse_date(start) if start else _today()
+        rule_id = add_recurring(conn, money, category, note.strip(), every, start_on)
+        # A start date in the past fills in the expenses that were already due.
+        added = add_due(conn, _today())
+        rule = get_recurring(conn, rule_id)
+    text = f"Added recurring #{rule.id}: {rule.money} {rule.category} every {rule.every}"
+    text += f" from {rule.start_on}" + (f" ({rule.note})." if rule.note else ".")
+    console.print(escape(text))
+    if added:
+        console.print(f"Added {len(added)} expenses that were already due.")
+    console.print(f"Next on {rule.next_on}.")
+
+
+@recurring_app.command("list")
+def recurring_list() -> None:
+    """Show recurring expenses and when each is next due."""
+    with _session() as (_, conn):
+        rules = list_recurring(conn)
+    if not rules:
+        console.print("No recurring expenses. Try: spendwise recurring add 4200 rent")
+        return
+    table = Table(box=box.SIMPLE_HEAD)
+    table.add_column("ID", justify="right")
+    table.add_column("Every")
+    table.add_column("Next")
+    table.add_column("Category")
+    table.add_column("Amount", justify="right")
+    table.add_column("")
+    table.add_column("Note")
+    for rule in rules:
+        table.add_row(
+            str(rule.id),
+            rule.every,
+            rule.next_on.isoformat(),
+            escape(rule.category),
+            rule.money.format(),
+            rule.money.currency,
+            escape(rule.note),
+        )
+    console.print(table)
+
+
+@recurring_app.command("remove")
+def recurring_remove(
+    rule_id: Annotated[int, typer.Argument(help="ID shown by `spendwise recurring list`.")],
+) -> None:
+    """Stop a recurring expense. Expenses it already added are kept."""
+    with _session() as (_, conn):
+        rule = remove_recurring(conn, rule_id)
+    console.print(
+        escape(f"Removed recurring #{rule.id}: {rule.money} {rule.category} every {rule.every}.")
+    )
+    if rule.added:
+        console.print(f"The {rule.added} expenses it added are kept.")
 
 
 @rates_app.command("show")

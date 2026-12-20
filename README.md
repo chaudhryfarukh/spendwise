@@ -302,6 +302,45 @@ $ spendwise search careem
 4 expenses, total 126.25 SAR
 ```
 
+### Recurring expenses
+
+A recurring expense repeats every month (the default) or every week from a start
+date. Whenever a spendwise command runs, the ones that have come due are added as
+ordinary expenses, so `list`, `report` and budgets see them. A start date in the
+past fills in the months already gone.
+
+```text
+$ spendwise recurring add 199 gym --start 2026-10-05 --note "Fitness Time"
+Added recurring #1: 199.00 SAR gym every month from 2026-10-05 (Fitness Time).
+Added 3 expenses that were already due.
+Next on 2027-01-05.
+
+$ spendwise recurring add 56.99 subscriptions --start 2027-01-14 --note "NETFLIX.COM"
+Added recurring #2: 56.99 SAR subscriptions every month from 2027-01-14 (NETFLIX.COM).
+Next on 2027-01-14.
+
+$ spendwise recurring list
+
+  ID   Every   Next         Category        Amount         Note
+ ───────────────────────────────────────────────────────────────────────
+   1   month   2027-01-05   gym             199.00   SAR   Fitness Time
+   2   month   2027-01-14   subscriptions    56.99   SAR   NETFLIX.COM
+
+$ spendwise list --category gym
+
+  ID   Date         Category   Amount         Note
+ ──────────────────────────────────────────────────────────
+  19   2026-10-05   gym        199.00   SAR   Fitness Time
+  20   2026-11-05   gym        199.00   SAR   Fitness Time
+  21   2026-12-05   gym        199.00   SAR   Fitness Time
+
+3 expenses, total 597.00 SAR
+```
+
+A rule that starts on the 29th to 31st lands on the last day of shorter months.
+Deleting one of the added expenses (a month you skipped) does not bring it back.
+`recurring remove ID` stops a rule and keeps the expenses it already added.
+
 ## Configuration
 
 | Setting                     | Where                                          |
@@ -321,7 +360,9 @@ flowchart LR
     CLI["cli.py<br/>Typer + Rich"] --> CSV[csvio.py]
     CLI --> BUD[budgets.py]
     CLI --> REP[report.py]
+    CLI --> REC[recurring.py]
     CSV --> EXP[expenses.py]
+    REC --> EXP
     BUD --> EXP
     REP --> EXP
     EXP --> DB[("SQLite<br/>db.py")]
@@ -337,7 +378,8 @@ src/spendwise/
   money.py      Money type: integer minor units, strict parsing
   rates.py      rates.toml, currency conversion, online refresh
   db.py         SQLite connection and migrations
-  expenses.py   expense and category queries
+  expenses.py   expense, tag and category queries
+  recurring.py  recurring rules and adding the expenses that came due
   budgets.py    monthly budgets and their status
   report.py     monthly summary and the text bar chart
   csvio.py      CSV formats, duplicate detection on import, export
@@ -357,7 +399,7 @@ examples/       two sample bank statements
   the same answer twice, and you can pin a rate yourself (SAR and AED are pegged
   to the dollar). The cost is that the rates can be stale. `rates show` prints the
   date so that is visible.
-- **Plain `sqlite3`, no ORM.** There are three tables. The migrations are a list of
+- **Plain `sqlite3`, no ORM.** There are five tables. The migrations are a list of
   SQL strings and a `schema_migrations` table. That is enough for this size, and
   each migration is easy to read.
 - **One command, one transaction.** A failed import or a crash halfway leaves the
@@ -367,14 +409,20 @@ examples/       two sample bank statements
   currency, description and how many identical rows came before it in the same
   file. Two identical coffees on one day both import, and importing the same
   statement again, or one that overlaps it, adds only the new rows.
+- **A recurring rule counts, it does not search.** Each rule stores how many
+  expenses it has added. Looking for an existing expense on the due date instead
+  would bring back an occurrence you deleted on purpose, and would break as soon
+  as you edited its date or amount. Adding them happens in its own transaction at
+  the start of every command rather than on a timer, so there is no background
+  process to install.
 
 ## Known limitations
 
 - There is one rate per currency, with no history. A report for last March uses
   today's `rates.toml`.
 - Budgets are the same every month. There is no per-month override and no rollover.
-- An expense typed in by hand and later imported from a statement shows up twice.
-  Duplicate detection only covers imports.
+- An expense typed in by hand, or added by a recurring rule, and later imported
+  from a statement shows up twice. Duplicate detection only covers imports.
 - Credits (salary, refunds) are skipped on import. spendwise tracks spending, not
   income.
 - Category rules are plain substring matches.
@@ -407,6 +455,11 @@ examples/       two sample bank statements
   match `CAFÉ`. Search registers a small Python function that applies Unicode
   normalisation (NFKC) and `casefold()`, and uses `instr()` instead of `LIKE` so
   that `50%` is not a wildcard.
+- **Python's `sqlite3` starts a transaction at the first `INSERT`, not at the
+  `SELECT` before it.** Two commands started together each read "3 recurring
+  expenses due", and each added all three. A threading test caught it. Adding due
+  expenses now begins with `BEGIN IMMEDIATE`, which takes the write lock before
+  reading, so the second command waits and then finds nothing left to add.
 - **Rich treats `[text]` as markup**, so a note like `[gift]` would vanish from a
   table. Anything the user typed is escaped before printing.
 
@@ -415,7 +468,6 @@ examples/       two sample bank statements
 - Store the rate used with each expense, so old reports don't change when rates do.
 - Add a month-over-month column to `report`.
 - Undo the last import (needs an import batch table).
-- Support recurring expenses such as rent and subscriptions.
 - Detect the built-in CSV format from the header row.
 
 ## Development

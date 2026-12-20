@@ -367,3 +367,68 @@ def test_search(home):
     assert "مطعم البيك" in run("search", "البيك").stdout
     assert "No expenses found." in run("search", "uber").stdout
     assert "search text cannot be empty" in run("search", " ", expect=1).stderr
+
+
+@pytest.fixture
+def today(monkeypatch):
+    current = {"date": date(2026, 12, 20)}
+    monkeypatch.setattr("spendwise.cli._today", lambda: current["date"])
+    return current
+
+
+def test_recurring_add_fills_in_past_dates(home, today):
+    result = run("recurring", "add", "199", "gym", "--start", "2026-10-05", "-n", "Fitness Time")
+    assert "Added recurring #1: 199.00 SAR gym every month from 2026-10-05" in result.stdout
+    assert "Added 3 expenses that were already due." in result.stdout
+    assert "Next on 2027-01-05." in result.stdout
+
+    listing = run("list")
+    assert "3 expenses, total 597.00 SAR" in listing.stdout
+    assert listing.stderr == ""
+
+
+def test_recurring_expenses_are_added_when_they_come_due(home, today):
+    run("recurring", "add", "25", "lunch", "--every", "week", "--start", "2026-12-25")
+    assert "No expenses found." in run("list").stdout
+
+    today["date"] = date(2027, 1, 2)
+    listing = run("list")
+    assert "Added 2 recurring expenses that came due." in listing.stderr
+    assert "2 expenses, total 50.00 SAR" in listing.stdout
+    assert run("list").stderr == ""
+
+
+def test_dry_run_import_keeps_recurring_expenses(home, today):
+    run("recurring", "add", "4200", "rent", "--start", "2027-01-01")
+    path = home / "statement.csv"
+    path.write_text(STATEMENT)
+
+    today["date"] = date(2027, 1, 1)
+    run("import", path, "-f", "signed", "--dry-run")
+    assert "1 expenses, total 4,200.00 SAR" in run("list", "--category", "rent").stdout
+
+
+def test_recurring_list_and_remove(home, today):
+    assert "No recurring expenses" in run("recurring", "list").stdout
+    run("recurring", "add", "56.99", "subscriptions", "--start", "2026-11-14", "-n", "Netflix")
+    run("recurring", "add", "20", "coffee", "-c", "USD", "-e", "week")
+
+    shown = run("recurring", "list").stdout
+    rows = [line.split() for line in shown.splitlines() if line.strip()[:1].isdigit()]
+    assert rows == [
+        ["1", "month", "2027-01-14", "subscriptions", "56.99", "SAR", "Netflix"],
+        ["2", "week", "2026-12-27", "coffee", "20.00", "USD"],
+    ]
+
+    removed = run("recurring", "remove", "1").stdout
+    assert "Removed recurring #1: 56.99 SAR subscriptions every month." in removed
+    assert "The 2 expenses it added are kept." in removed
+    assert "no recurring expense with id 1" in run("recurring", "remove", "1", expect=1).stderr
+    # Two Netflix months, plus the coffee that starts today.
+    assert "3 expenses, total 113.98 SAR, 20.00 USD" in run("list").stdout
+
+
+def test_recurring_rejects_bad_input(home, today):
+    run("recurring", "add", "10", "x", "--every", "day", expect=2)
+    assert "greater than zero" in run("recurring", "add", "0", "x", expect=1).stderr
+    assert "not a date" in run("recurring", "add", "1", "x", "-s", "5/1/2027", expect=1).stderr
