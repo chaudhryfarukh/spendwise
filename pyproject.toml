@@ -35,6 +35,10 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Tests deliberately use Arabic digits and text, which RUF001 flags as confusable.
+"tests/*" = ["RUF001"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
