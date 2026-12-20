@@ -1,3 +1,376 @@
 # spendwise
 
-A command-line personal expense tracker.
+[![CI](https://github.com/OWNER/spendwise/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/spendwise/actions/workflows/ci.yml)
+
+A command-line expense tracker for people who spend in more than one currency.
+It keeps expenses in a local SQLite file, imports bank statement CSVs, warns when
+a category goes over its monthly budget, and prints a monthly report converted
+into one currency.
+
+Most budgeting apps assume one bank and one currency. Spreadsheets work until
+every bank exports its CSV a little differently and you have riyals, dirhams and
+dollars in the same month. spendwise is a small tool for that: no account and no
+sync. Your data is a file on your own machine.
+
+## Install
+
+Needs Python 3.11 or newer.
+
+```bash
+git clone https://github.com/OWNER/spendwise.git
+cd spendwise
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+spendwise --help
+```
+
+On first run spendwise creates `config.toml` and a starter `rates.toml` in your
+config folder (`~/.config/spendwise` on Linux; `spendwise config` prints the
+paths). To try it without touching real data, point it at a scratch folder:
+
+```bash
+export SPENDWISE_HOME=$(mktemp -d)
+```
+
+## Usage
+
+Everything below is real output, from a run with `base_currency = "SAR"` and the
+config shown in [Importing bank statements](#importing-bank-statements). The
+terminal was 100 columns wide.
+
+### Adding and listing expenses
+
+Amounts default to the base currency. Categories are created on first use and
+matched case-insensitively.
+
+```text
+$ spendwise add 45.50 groceries --note "Tamimi" --date 2026-12-03
+Added #1 2026-12-03 45.50 SAR groceries (Tamimi)
+
+$ spendwise add 12 coffee --currency USD --date 2026-12-04 --note "Airport"
+Added #2 2026-12-04 12.00 USD coffee (Airport)
+
+$ spendwise add 10.005 coffee
+error: SAR has 2 decimal places, got '10.005'
+```
+
+After importing the two sample statements in `examples/`:
+
+```text
+$ spendwise list --month 2026-12
+
+  ID   Date         Category          Amount         Note
+ ───────────────────────────────────────────────────────────────────────────────────
+   3   2026-12-01   rent            4,200.00   SAR   RENT DECEMBER - STANDING ORDER
+   4   2026-12-02   groceries         386.40   SAR   CARREFOUR HYPERMARKET RIYADH
+  11   2026-12-02   groceries         214.30   SAR   PANDA RETAIL CO
+   1   2026-12-03   groceries          45.50   SAR   Tamimi
+   5   2026-12-03   transport          27.50   SAR   CAREEM RIDE
+   6   2026-12-03   transport          27.50   SAR   CAREEM RIDE
+   2   2026-12-04   coffee             12.00   USD   Airport
+   7   2026-12-05   eating out         46.00   SAR   مطعم البيك
+  12   2026-12-06   shopping          149.00   SAR   JARIR BOOKSTORE
+  13   2026-12-06   transport          31.25   SAR   CAREEM RIDE
+   8   2026-12-07   bills             230.00   SAR   STC BILL PAYMENT
+   9   2026-12-09   groceries         512.85   SAR   TAMIMI MARKETS
+  14   2026-12-10   shopping        1,249.00   SAR   AMAZON.SA
+  10   2026-12-14   subscriptions      56.99   SAR   NETFLIX.COM
+
+14 expenses, total 7,176.29 SAR, 12.00 USD
+```
+
+`list` also takes `--category`, `--currency` and `--limit`. `edit ID --amount ...`
+changes fields of an expense, `delete ID` removes one (it asks first unless you pass
+`--yes`), and `categories rename OLD NEW` renames a category. If NEW already exists,
+the two are merged.
+
+### Importing bank statements
+
+```text
+$ spendwise import examples/statement-signed.csv --format signed --dry-run
+Would import 8 expenses from statement-signed.csv.
+Skipped 2 credits (money in).
+
+$ spendwise import examples/statement-signed.csv --format signed
+Imported 8 expenses from statement-signed.csv.
+Skipped 2 credits (money in).
+
+$ spendwise import examples/statement-signed.csv --format signed
+Imported 0 expenses from statement-signed.csv.
+Skipped 8 already imported, 2 credits (money in).
+
+$ spendwise import examples/statement-custom.csv --format mycard
+Imported 4 expenses from statement-custom.csv.
+Skipped 1 credits (money in).
+```
+
+Built-in formats:
+
+| `--format`     | Columns                                    | Notes                                           |
+|----------------|--------------------------------------------|-------------------------------------------------|
+| `spendwise`    | date, amount, currency, category, note     | What `export` writes. The default.              |
+| `signed`       | Date, Description, Amount                  | `31/12/2026` dates, spending as negative numbers |
+| `debit-credit` | Date, Description, Debit, Credit           | `31/12/2026` dates, only debits are imported    |
+
+Any other layout goes in `config.toml`. This is the config used for the run above.
+The `mycard` format reads `examples/statement-custom.csv`, which has three lines
+before the header, semicolons and decimal commas (`1.249,00`):
+
+```toml
+base_currency = "SAR"
+
+# Substring of the description -> category, case-insensitive, first match wins.
+[category_rules]
+"carrefour" = "groceries"
+"tamimi" = "groceries"
+"panda" = "groceries"
+"careem" = "transport"
+"rent" = "rent"
+"stc" = "bills"
+"netflix" = "subscriptions"
+"jarir" = "shopping"
+"amazon" = "shopping"
+"البيك" = "eating out"
+
+[import_formats.mycard]
+skip_lines = 3
+delimiter = ";"
+decimal_comma = true
+date = "Transaction Date"
+date_format = "%d/%m/%Y"
+debit = "Debit"            # or `amount = "..."` for a single signed column
+description = "Narrative"
+```
+
+Other keys: `category` and `currency` (column names), and `expenses_negative`
+(set it to `false` if your bank shows spending as positive numbers). Use
+`--encoding cp1256` for older Arabic Windows exports.
+
+If any row fails to parse, nothing is imported and the bad rows are listed with
+their line numbers. `--skip-invalid` imports the rest anyway.
+
+### Budgets
+
+A budget is a monthly limit for one category. Spending in other currencies is
+converted into the budget's currency.
+
+```text
+$ spendwise budget set groceries 1200
+Budget for groceries: 1,200.00 SAR per month.
+
+$ spendwise budget set "eating out" 300
+Budget for eating out: 300.00 SAR per month.
+
+$ spendwise add 60 groceries --date 2026-12-16 --note "Danube"
+Added #15 2026-12-16 60.00 SAR groceries (Danube)
+Over budget: groceries 1,219.05 of 1,200.00 SAR in December 2026 (102%).
+
+$ spendwise budget show --month 2026-12
+                   Budgets for December 2026
+
+  Category           Budget      Spent     Left   Used
+ ─────────────────────────────────────────────────────────────
+  eating out     300.00 SAR      46.00   254.00    15%   ok
+  groceries    1,200.00 SAR   1,219.05   -19.05   102%   over
+```
+
+`add` also warns at 80% ("Close to budget").
+
+### Monthly report
+
+```text
+$ spendwise report --month 2026-12
+                        December 2026 in SAR
+
+  Category          Amount   Share
+ ───────────────────────────────────────────────────────────────────
+  rent            4,200.00   57.7%   ██████████████████████████████
+  shopping        1,398.00   19.2%   ██████████
+  groceries       1,219.05   16.7%   █████████
+  bills             230.00    3.2%   ██
+  transport          86.25    1.2%   █
+  subscriptions      56.99    0.8%   █
+  eating out         46.00    0.6%   █
+  coffee             45.00    0.6%   █
+
+  Total           7,281.29    100%
+
+Converted from USD using rates as of 2026-12-20.
+```
+
+`--currency USD` prints the same report in dollars.
+
+### Exchange rates
+
+Rates live in `rates.toml`, as units of each currency per one unit of the base
+(USD by default). You can edit it by hand (`spendwise config` shows where it is),
+and it works offline. Any ISO code works once it has a rate. A currency without
+one is an error, never a silent zero.
+
+```text
+$ spendwise rates show
+
+  Currency   Per 1 USD
+ ──────────────────────
+  AED           3.6725
+  CAD             1.38
+  EUR             0.86
+  GBP             0.75
+  SAR             3.75
+
+As of 2026-12-20, source: approximate starter values bundled with spendwise
+```
+
+`spendwise rates update` fetches current rates from
+[open.er-api.com](https://www.exchangerate-api.com) (free, no key) and rewrites the
+file. Rates you added by hand that the API does not know are kept. If the API
+cannot be reached, the old file stays as it is. Below is the real output from the
+sandbox this README was written in, where a proxy blocks that host:
+
+```text
+$ spendwise rates update --timeout 5
+Could not update rates: could not reach open.er-api.com: Tunnel connection failed: 403 Forbidden
+(agent proxy: no rule or network setting allows this host)
+Keeping the existing rates from 2026-12-20.
+```
+
+### Export
+
+```text
+$ spendwise export --month 2026-12 --category transport
+date,amount,currency,category,note
+2026-12-03,27.50,SAR,transport,CAREEM RIDE
+2026-12-03,27.50,SAR,transport,CAREEM RIDE
+2026-12-06,31.25,SAR,transport,CAREEM RIDE
+```
+
+`--output FILE` writes to a file. `--excel` adds a byte order mark so Excel shows
+Arabic text correctly. The output can be read back with `import --format spendwise`.
+
+## Configuration
+
+| Setting                     | Where                                          |
+|-----------------------------|------------------------------------------------|
+| Config folder               | `SPENDWISE_HOME`, else the OS config folder    |
+| Base currency               | `base_currency` in config, or `SPENDWISE_BASE_CURRENCY` |
+| Database file               | `db_path` in config, or `SPENDWISE_DB`         |
+| Rates file                  | `rates_path` in config                         |
+| Category rules, CSV formats | `[category_rules]`, `[import_formats.NAME]`    |
+
+Relative paths in `config.toml` are resolved against the config folder.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    CLI["cli.py<br/>Typer + Rich"] --> CSV[csvio.py]
+    CLI --> BUD[budgets.py]
+    CLI --> REP[report.py]
+    CSV --> EXP[expenses.py]
+    BUD --> EXP
+    REP --> EXP
+    EXP --> DB[("SQLite<br/>db.py")]
+    BUD --> RATES[rates.py]
+    REP --> RATES
+    RATES --> FILE[rates.toml]
+    RATES -. rates update .-> API[open.er-api.com]
+```
+
+```text
+src/spendwise/
+  cli.py        commands and tables; each command is one transaction
+  money.py      Money type: integer minor units, strict parsing
+  rates.py      rates.toml, currency conversion, online refresh
+  db.py         SQLite connection and migrations
+  expenses.py   expense and category queries
+  budgets.py    monthly budgets and their status
+  report.py     monthly summary and the text bar chart
+  csvio.py      CSV formats, duplicate detection on import, export
+  config.py     config.toml and environment overrides
+  errors.py     errors shown to the user without a traceback
+tests/          pytest; CLI tests use Typer's CliRunner on a temp folder
+examples/       two sample bank statements
+```
+
+## Design notes
+
+- **Money is an integer of minor units** (halalas, fils, cents) plus a currency
+  code. Amounts are parsed straight from text into integers, so a float never
+  touches money. Conversion uses `Decimal` and rounds once, with banker's
+  rounding, when it lands in the target currency.
+- **Rates come from a file, not from an API call.** Reports work offline, give
+  the same answer twice, and you can pin a rate yourself (SAR and AED are pegged
+  to the dollar). The cost is that the rates can be stale. `rates show` prints the
+  date so that is visible.
+- **Plain `sqlite3`, no ORM.** There are three tables. The migrations are a list of
+  SQL strings and a `schema_migrations` table. That is enough for this size, and
+  each migration is easy to read.
+- **One command, one transaction.** A failed import or a crash halfway leaves the
+  database as it was. `import --dry-run` runs the real import and then rolls back,
+  so its counts are exact.
+- **Re-importing is safe.** Each imported row stores a hash of date, amount,
+  currency, description and how many identical rows came before it in the same
+  file. Two identical coffees on one day both import, and importing the same
+  statement again, or one that overlaps it, adds only the new rows.
+
+## Known limitations
+
+- There is one rate per currency, with no history. A report for last March uses
+  today's `rates.toml`.
+- Budgets are the same every month. There is no per-month override and no rollover.
+- An expense typed in by hand and later imported from a statement shows up twice.
+  Duplicate detection only covers imports.
+- Credits (salary, refunds) are skipped on import. spendwise tracks spending, not
+  income.
+- Category rules are plain substring matches.
+- It is meant for one person on one machine. Two commands running at the same
+  time rely on SQLite's file locking.
+
+## What I learned
+
+- **Not every currency has two decimals.** I started from "store cents as an int",
+  then found that KWD, BHD and OMR have three decimal places and JPY has none. The
+  number of digits now comes from a small ISO 4217 table.
+- **A wrong number is worse than an error.** Banks write `1,234.50`, `(45.00)`,
+  `45.00-` and `1.234,50`. Parsed with the wrong settings, `12,50` quietly becomes
+  1250. The parser rejects badly grouped numbers instead of guessing. For the same
+  reason, every CSV format names its date format: `01/02/2026` is never guessed.
+- **CSV has more edge cases than I expected.** An unquoted `-12,50` in a
+  comma-separated file splits into two cells, and `csv.DictReader` puts the extra
+  one under a `None` key, so the row would have imported as 12.00. Excel also needs
+  a byte order mark to show Arabic correctly, and reading with `utf-8-sig` strips it.
+- **`sqlite3.executescript()` commits first and does not run inside a
+  transaction.** A failing migration could have left half a schema. The
+  `BEGIN`/`COMMIT` now lives inside the script, and a test checks that a broken
+  migration leaves nothing behind.
+- **Order of rounding matters.** Converting 0.01 USD three times and adding gives
+  0.12 SAR. Adding first and converting once gives 0.11. Reports and budgets sum
+  per currency in SQL and convert each total once.
+- **Rich treats `[text]` as markup**, so a note like `[gift]` would vanish from a
+  table. Anything the user typed is escaped before printing.
+
+## Next steps
+
+- Store the rate used with each expense, so old reports don't change when rates do.
+- Add a month-over-month column to `report`.
+- Undo the last import (needs an import batch table).
+- Support recurring expenses such as rent and subscriptions.
+- Detect the built-in CSV format from the header row.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+ruff check . && ruff format --check .
+mypy
+pytest
+```
+
+Tests never touch the network: a fixture blocks sockets, and the rates API is
+replaced with fakes for both the online and offline cases. CI runs the same
+steps on Python 3.11, 3.12 and 3.13.
+
+## License
+
+MIT
