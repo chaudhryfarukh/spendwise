@@ -201,6 +201,8 @@ def test_custom_format_from_config():
         ({"date": "D", "amount": "A", "decimal_comma": 1}, "decimal_comma should be bool"),
         ({"date": "D", "amount": "A", "debit": "B"}, "exactly one of"),
         ({"date": "D"}, "exactly one of"),
+        ({"date": "D", "amount": "A", "delimiter": "; "}, "delimiter must be one character"),
+        ({"date": "D", "amount": "A", "delimiter": ""}, "delimiter must be one character"),
         ({"amount": "A"}, "'date' column is required"),
     ],
 )

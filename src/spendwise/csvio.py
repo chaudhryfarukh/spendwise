@@ -38,6 +38,8 @@ class CsvFormat:
     def __post_init__(self) -> None:
         if (self.amount is None) == (self.debit is None):
             raise CsvFormatError("a CSV format needs exactly one of 'amount' or 'debit'")
+        if len(self.delimiter) != 1:
+            raise CsvFormatError(f"delimiter must be one character, got {self.delimiter!r}")
 
 
 FORMATS = {
