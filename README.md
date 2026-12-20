@@ -225,15 +225,8 @@ As of 2026-12-20, source: approximate starter values bundled with spendwise
 `spendwise rates update` fetches current rates from
 [open.er-api.com](https://www.exchangerate-api.com) (free, no key) and rewrites the
 file. Rates you added by hand that the API does not know are kept. If the API
-cannot be reached, the old file stays as it is. Below is the real output from the
-sandbox this README was written in, where a proxy blocks that host:
-
-```text
-$ spendwise rates update --timeout 5
-Could not update rates: could not reach open.er-api.com: Tunnel connection failed: 403 Forbidden
-(agent proxy: no rule or network setting allows this host)
-Keeping the existing rates from 2026-12-20.
-```
+cannot be reached, the command prints the reason, says it is keeping the
+existing rates, and exits without touching the file.
 
 ### Export
 
