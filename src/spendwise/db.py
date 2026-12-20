@@ -28,6 +28,13 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_expenses_spent_on ON expenses (spent_on);
     """,
+    """
+    CREATE TABLE budgets (
+        category_id  INTEGER PRIMARY KEY REFERENCES categories (id) ON DELETE CASCADE,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        currency     TEXT NOT NULL CHECK (length(currency) = 3)
+    );
+    """,
 ]
 
 

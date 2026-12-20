@@ -12,7 +12,7 @@ def tables(conn):
 
 def test_connect_creates_schema(tmp_path):
     conn = db.connect(tmp_path / "nested" / "spendwise.db")
-    assert {"categories", "expenses", "schema_migrations"} <= tables(conn)
+    assert {"categories", "expenses", "budgets", "schema_migrations"} <= tables(conn)
     assert db.schema_version(conn) == len(db.MIGRATIONS)
 
 
