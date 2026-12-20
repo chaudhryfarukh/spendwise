@@ -63,11 +63,18 @@ def remove_budget(conn: sqlite3.Connection, category: str) -> None:
         raise NotFoundError(f"no budget for {normalize_category(category)!r}")
 
 
-def budget_statuses(conn: sqlite3.Connection, month: date, rates: Rates) -> list[BudgetStatus]:
-    rows = conn.execute(
+def budget_statuses(
+    conn: sqlite3.Connection, month: date, rates: Rates, *, category: str | None = None
+) -> list[BudgetStatus]:
+    sql = (
         "SELECT c.name, b.amount_minor, b.currency FROM budgets b"
-        " JOIN categories c ON c.id = b.category_id ORDER BY c.name"
-    ).fetchall()
+        " JOIN categories c ON c.id = b.category_id"
+    )
+    params: list[str] = []
+    if category is not None:
+        sql += " WHERE c.name = ?"
+        params.append(normalize_category(category))
+    rows = conn.execute(sql + " ORDER BY c.name", params).fetchall()
     totals = monthly_totals(conn, month)
 
     statuses = []
@@ -84,5 +91,5 @@ def budget_statuses(conn: sqlite3.Connection, month: date, rates: Rates) -> list
 def budget_status(
     conn: sqlite3.Connection, category: str, month: date, rates: Rates
 ) -> BudgetStatus | None:
-    name = normalize_category(category)
-    return next((s for s in budget_statuses(conn, month, rates) if s.category == name), None)
+    statuses = budget_statuses(conn, month, rates, category=category)
+    return statuses[0] if statuses else None

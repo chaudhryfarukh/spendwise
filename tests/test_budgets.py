@@ -109,3 +109,14 @@ def test_merging_onto_a_category_with_a_budget_keeps_the_target_budget(conn):
     rename_category(conn, "grocery", "groceries")
     [status] = budget_statuses(conn, DECEMBER, RATES)
     assert status.limit == sar("800")
+
+
+def test_status_for_one_category_ignores_problems_in_others(conn):
+    set_budget(conn, "groceries", sar("100"))
+    set_budget(conn, "travel", sar("1000"))
+    add_expense(conn, date(2026, 12, 2), Money.parse("100", "EUR"), "travel")  # no EUR rate
+    add_expense(conn, date(2026, 12, 3), sar("90"), "groceries")
+
+    status = budget_status(conn, "groceries", DECEMBER, RATES)
+    assert status is not None
+    assert status.state == "near"
