@@ -1,0 +1,13 @@
+# Exchange rates: how many units of each currency one unit of `base` buys.
+# Edit by hand, or run `spendwise rates update` to fetch current rates.
+# These starter values are approximate. SAR and AED are pegged to the US dollar.
+base = "USD"
+as_of = 2026-12-20
+source = "approximate starter values bundled with spendwise"
+
+[rates]
+AED = 3.6725
+CAD = 1.38
+EUR = 0.86
+GBP = 0.75
+SAR = 3.75
