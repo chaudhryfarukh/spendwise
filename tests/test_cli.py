@@ -306,8 +306,8 @@ def test_export_to_stdout_and_file(home):
 
     stdout = run("export", "--month", "2026-12").stdout
     assert stdout.splitlines() == [
-        "date,amount,currency,category,note",
-        '2026-12-03,45.50,SAR,groceries,"Tamimi, Olaya"',
+        "date,amount,currency,category,note,tags",
+        '2026-12-03,45.50,SAR,groceries,"Tamimi, Olaya",',
     ]
 
     out = home / "out.csv"

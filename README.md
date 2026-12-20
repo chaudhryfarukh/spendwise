@@ -129,7 +129,7 @@ Built-in formats:
 
 | `--format`     | Columns                                    | Notes                                           |
 |----------------|--------------------------------------------|-------------------------------------------------|
-| `spendwise`    | date, amount, currency, category, note     | What `export` writes                            |
+| `spendwise`    | date, amount, currency, category, note     | What `export` writes; optional `tags` column    |
 | `signed`       | Date, Description, Amount                  | `31/12/2026` dates, spending as negative numbers |
 | `debit-credit` | Date, Description, Debit, Credit           | `31/12/2026` dates, only debits are imported    |
 
@@ -264,14 +264,16 @@ Change the limit with `rates_max_age_days` in `config.toml`; 0 turns it off.
 
 ```text
 $ spendwise export --month 2026-12 --category transport
-date,amount,currency,category,note
-2026-12-03,27.50,SAR,transport,CAREEM RIDE
-2026-12-03,27.50,SAR,transport,CAREEM RIDE
-2026-12-06,31.25,SAR,transport,CAREEM RIDE
+date,amount,currency,category,note,tags
+2026-12-03,27.50,SAR,transport,CAREEM RIDE,
+2026-12-03,27.50,SAR,transport,CAREEM RIDE,
+2026-12-06,31.25,SAR,transport,CAREEM RIDE,
 ```
 
 `--output FILE` writes to a file. `--excel` adds a byte order mark so Excel shows
-Arabic text correctly. The output can be read back with `import`.
+Arabic text correctly. `--tag` exports one tag. The output can be read back with
+`import`, tags included. The `tags` column is optional on import, so files
+exported by spendwise 0.1 still import.
 
 ### Tags
 
@@ -312,8 +314,6 @@ $ spendwise report --month 2026-12 --tag work
 
   Total       420.00    100%
 ```
-
-`export` takes `--tag` too, but the CSV has no tags column yet.
 
 ### Search
 
@@ -539,8 +539,6 @@ examples/       two sample bank statements
 - Credits (salary, refunds) are skipped on import. spendwise tracks spending, not
   income.
 - Category rules are plain substring matches.
-- Exported CSV files leave out tags, so a round trip through `export` and
-  `import` loses them.
 - It is meant for one person on one machine. Two commands running at the same
   time rely on SQLite's file locking.
 

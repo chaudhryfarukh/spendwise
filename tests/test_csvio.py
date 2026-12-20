@@ -15,7 +15,7 @@ from spendwise.csvio import (
     write_csv,
 )
 from spendwise.errors import CsvFormatError
-from spendwise.expenses import list_expenses
+from spendwise.expenses import add_expense, list_expenses
 from spendwise.money import Money
 
 SIGNED = FORMATS["signed"]
@@ -187,6 +187,34 @@ def test_export_then_import_round_trip(conn):
     assert [(r.spent_on, r.money, r.category, r.note) for r in again.rows] == [
         (r.spent_on, r.money, "general", r.note) for r in source.rows
     ]
+
+
+def test_tags_survive_export_and_import(conn):
+    add_expense(conn, date(2026, 12, 17), Money.parse("380", "SAR"), "hotel", tags=["work", "رحلة"])
+    add_expense(conn, date(2026, 12, 18), Money.parse("40", "SAR"), "transport")
+    exported = io.StringIO()
+    write_csv(exported, list_expenses(conn))
+    assert exported.getvalue().splitlines()[1] == "2026-12-17,380.00,SAR,hotel,,work رحلة"
+
+    again = parse(exported.getvalue(), FORMATS["spendwise"])
+    assert [r.tags for r in again.rows] == [("work", "رحلة"), ()]
+
+
+def test_exports_from_before_tags_still_import():
+    result = parse(
+        "date,amount,currency,category,note\n2026-12-03,45.50,SAR,groceries,Tamimi\n",
+        FORMATS["spendwise"],
+    )
+    assert result.errors == []
+    assert result.rows[0].tags == ()
+
+
+def test_bad_tag_in_csv_is_a_row_error():
+    result = parse(
+        'date,amount,currency,category,note,tags\n2026-12-03,1,SAR,x,,"a,b"\n',
+        FORMATS["spendwise"],
+    )
+    assert result.errors == ["line 2: a tag is one word without spaces or commas, got 'a,b'"]
 
 
 def test_custom_format_from_config():

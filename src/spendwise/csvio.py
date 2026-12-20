@@ -12,7 +12,7 @@ from datetime import date, datetime
 from typing import Any, TextIO
 
 from spendwise.errors import CsvFormatError, SpendwiseError
-from spendwise.expenses import Expense, add_expense
+from spendwise.expenses import Expense, add_expense, normalize_tag
 from spendwise.money import Money, currency_code
 
 
@@ -28,6 +28,9 @@ class CsvFormat:
     description: str | None = None
     category: str | None = None
     currency: str | None = None
+    # Space-separated tags. Optional even when named: exports from spendwise 0.1
+    # have no tags column and should still import.
+    tags: str | None = None
     # Most banks show spending as negative numbers in a signed column.
     expenses_negative: bool = True
     decimal_comma: bool = False
@@ -56,6 +59,7 @@ FORMATS = {
         currency="currency",
         category="category",
         description="note",
+        tags="tags",
         expenses_negative=False,
     ),
     # One signed amount column and day-first dates, as many UK and Gulf banks export.
@@ -137,6 +141,7 @@ class ImportRow:
     money: Money
     category: str
     note: str
+    tags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -188,7 +193,8 @@ def _parse_record(
 
     note = " ".join(value(fmt.description).split())
     category = value(fmt.category) or _category_from_rules(note, rules) or default_category
-    return ImportRow(line, spent_on, money, category, note)
+    tags = tuple(normalize_tag(tag) for tag in value(fmt.tags).split())
+    return ImportRow(line, spent_on, money, category, note, tags)
 
 
 def parse_csv(
@@ -247,12 +253,14 @@ def import_rows(conn: sqlite3.Connection, rows: Iterable[ImportRow]) -> tuple[in
         if conn.execute("SELECT 1 FROM expenses WHERE import_key = ?", (key,)).fetchone():
             duplicates += 1
             continue
-        add_expense(conn, row.spent_on, row.money, row.category, row.note, import_key=key)
+        add_expense(
+            conn, row.spent_on, row.money, row.category, row.note, tags=row.tags, import_key=key
+        )
         added += 1
     return added, duplicates
 
 
-EXPORT_COLUMNS = ["date", "amount", "currency", "category", "note"]
+EXPORT_COLUMNS = ["date", "amount", "currency", "category", "note", "tags"]
 
 
 def write_csv(stream: TextIO, expenses: Iterable[Expense]) -> int:
@@ -267,6 +275,7 @@ def write_csv(stream: TextIO, expenses: Iterable[Expense]) -> int:
                 expense.money.currency,
                 expense.category,
                 expense.note,
+                " ".join(expense.tags),
             ]
         )
         count += 1
