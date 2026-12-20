@@ -72,13 +72,26 @@ def _check_positive(money: Money) -> None:
 
 
 def add_expense(
-    conn: sqlite3.Connection, spent_on: date, money: Money, category: str, note: str = ""
+    conn: sqlite3.Connection,
+    spent_on: date,
+    money: Money,
+    category: str,
+    note: str = "",
+    *,
+    import_key: str | None = None,
 ) -> int:
     _check_positive(money)
     cur = conn.execute(
-        "INSERT INTO expenses (spent_on, amount_minor, currency, category_id, note)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (spent_on.isoformat(), money.minor, money.currency, category_id(conn, category), note),
+        "INSERT INTO expenses (spent_on, amount_minor, currency, category_id, note, import_key)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            spent_on.isoformat(),
+            money.minor,
+            money.currency,
+            category_id(conn, category),
+            note,
+            import_key,
+        ),
     )
     assert cur.lastrowid is not None
     return cur.lastrowid

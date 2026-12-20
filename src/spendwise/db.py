@@ -35,6 +35,11 @@ MIGRATIONS = [
         currency     TEXT NOT NULL CHECK (length(currency) = 3)
     );
     """,
+    """
+    ALTER TABLE expenses ADD COLUMN import_key TEXT;
+    CREATE UNIQUE INDEX idx_expenses_import_key ON expenses (import_key)
+        WHERE import_key IS NOT NULL;
+    """,
 ]
 
 
