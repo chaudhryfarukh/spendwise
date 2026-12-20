@@ -86,3 +86,10 @@ def test_v01_database_upgrades_in_place(tmp_path):
     [expense] = list_expenses(conn)
     assert expense.category == "rent"
     assert expense.tags == ()
+
+
+def test_fold_matches_beyond_ascii():
+    assert db.fold("ÉPICERIE") == db.fold("épicerie")
+    assert db.fold("STRASSE") == db.fold("Straße")
+    # U+FEFB is the lam-alef ligature as it comes out of some PDF statements.
+    assert db.fold("\ufefb") == "\u0644\u0627"

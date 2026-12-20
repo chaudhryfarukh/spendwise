@@ -178,3 +178,35 @@ def test_deleting_an_expense_deletes_its_tags(conn):
     expense_id = add_expense(conn, date(2026, 12, 3), sar("45"), "groceries", tags=["home"])
     delete_expense(conn, expense_id)
     assert conn.execute("SELECT COUNT(*) FROM expense_tags").fetchone()[0] == 0
+
+
+def test_search_notes_ignores_case_in_any_script(conn):
+    add_expense(conn, date(2026, 12, 1), sar("27.50"), "transport", "CAREEM RIDE")
+    add_expense(conn, date(2026, 12, 2), sar("14"), "coffee", "Café Bateel")
+    add_expense(conn, date(2026, 12, 3), sar("46"), "eating out", "مطعم البيك")
+    add_expense(conn, date(2026, 12, 4), sar("9"), "coffee", "Barn's")
+
+    def notes(text, **kwargs):
+        return [e.note for e in list_expenses(conn, note_contains=text, **kwargs)]
+
+    assert notes("careem") == ["CAREEM RIDE"]
+    assert notes("CAFÉ") == ["Café Bateel"]
+    assert notes("cafe\u0301") == ["Café Bateel"]  # decomposed é
+    assert notes("البيك") == ["مطعم البيك"]
+    assert notes("  careem   ride ") == ["CAREEM RIDE"]
+    assert notes("careem", month=date(2026, 11, 1)) == []
+
+
+def test_search_treats_like_wildcards_literally(conn):
+    add_expense(conn, date(2026, 12, 1), sar("100"), "shopping", "50% OFF SALE")
+    add_expense(conn, date(2026, 12, 2), sar("100"), "shopping", "500 BOOKS")
+    add_expense(conn, date(2026, 12, 3), sar("5"), "coffee", "a_b")
+    add_expense(conn, date(2026, 12, 3), sar("5"), "coffee", "axb")
+
+    assert [e.note for e in list_expenses(conn, note_contains="50%")] == ["50% OFF SALE"]
+    assert [e.note for e in list_expenses(conn, note_contains="a_b")] == ["a_b"]
+
+
+def test_search_needs_text(conn):
+    with pytest.raises(SpendwiseError, match="empty"):
+        list_expenses(conn, note_contains="   ")

@@ -61,6 +61,7 @@ CurrencyOption = Annotated[
     str | None, typer.Option("--currency", "-c", help="ISO code, e.g. SAR. Defaults to base.")
 ]
 TagFilter = Annotated[str | None, typer.Option("--tag", "-t", help="Only expenses with this tag.")]
+LimitOption = Annotated[int, typer.Option("--limit", "-n", min=1, help="Most recent N.")]
 
 
 @contextmanager
@@ -152,24 +153,7 @@ def add(
             err_console.print(warning)
 
 
-@app.command("list")
-def list_command(
-    month: MonthOption = None,
-    category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
-    currency: Annotated[str | None, typer.Option("--currency", help="Only this currency.")] = None,
-    tag: TagFilter = None,
-    limit: Annotated[int, typer.Option("--limit", "-n", min=1, help="Most recent N.")] = 50,
-) -> None:
-    """List expenses, oldest first."""
-    with _session() as (_, conn):
-        rows = list_expenses(
-            conn,
-            month=parse_month(month) if month else None,
-            category=category,
-            currency=currency_code(currency) if currency else None,
-            tag=tag,
-            limit=limit,
-        )
+def _print_expenses(rows: list[Expense]) -> None:
     if not rows:
         console.print("No expenses found.")
         return
@@ -202,6 +186,41 @@ def list_command(
         totals[code] = totals.get(code, Money(0, code)) + expense.money
     console.print(table)
     console.print(f"{len(rows)} expenses, total " + ", ".join(str(t) for t in totals.values()))
+
+
+@app.command("list")
+def list_command(
+    month: MonthOption = None,
+    category: Annotated[str | None, typer.Option("--category", help="Only this category.")] = None,
+    currency: Annotated[str | None, typer.Option("--currency", help="Only this currency.")] = None,
+    tag: TagFilter = None,
+    limit: LimitOption = 50,
+) -> None:
+    """List expenses, oldest first."""
+    with _session() as (_, conn):
+        rows = list_expenses(
+            conn,
+            month=parse_month(month) if month else None,
+            category=category,
+            currency=currency_code(currency) if currency else None,
+            tag=tag,
+            limit=limit,
+        )
+    _print_expenses(rows)
+
+
+@app.command()
+def search(
+    text: Annotated[str, typer.Argument(help="Text to look for, e.g. careem.")],
+    month: MonthOption = None,
+    limit: LimitOption = 50,
+) -> None:
+    """Find expenses whose note contains TEXT, ignoring case."""
+    with _session() as (_, conn):
+        rows = list_expenses(
+            conn, month=parse_month(month) if month else None, note_contains=text, limit=limit
+        )
+    _print_expenses(rows)
 
 
 @app.command()

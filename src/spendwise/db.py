@@ -7,6 +7,7 @@ Never edit a migration that has shipped; add a new one instead.
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -83,12 +84,23 @@ def migrate(conn: sqlite3.Connection, migrations: list[str] = MIGRATIONS) -> int
     return applied
 
 
+def fold(text: str) -> str:
+    """Text prepared for case-insensitive matching.
+
+    SQLite's lower() and LIKE only fold ASCII, so "CAFÉ" would not match "café".
+    NFKC also maps Arabic presentation forms and full-width letters, which turn up
+    in text copied from PDFs, onto the ordinary characters.
+    """
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.create_function("fold", 1, fold, deterministic=True)
     migrate(conn)
     return conn
 

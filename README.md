@@ -283,6 +283,25 @@ $ spendwise report --month 2026-12 --tag work
 
 `export` takes `--tag` too, but the CSV has no tags column yet.
 
+### Search
+
+`search` finds expenses whose note contains some text, ignoring case in any
+script, so `careem` finds `CAREEM RIDE`. It takes `--month` and `--limit` like
+`list`.
+
+```text
+$ spendwise search careem
+
+  ID   Date         Category    Amount         Note                Tags
+ ──────────────────────────────────────────────────────────────────────────────
+   5   2026-12-03   transport    27.50   SAR   CAREEM RIDE
+   6   2026-12-03   transport    27.50   SAR   CAREEM RIDE
+  13   2026-12-06   transport    31.25   SAR   CAREEM RIDE
+  18   2026-12-18   transport    40.00   SAR   Careem to airport   jeddah work
+
+4 expenses, total 126.25 SAR
+```
+
 ## Configuration
 
 | Setting                     | Where                                          |
@@ -384,6 +403,10 @@ examples/       two sample bank statements
 - **Order of rounding matters.** Converting 0.01 USD three times and adding gives
   0.12 SAR. Adding first and converting once gives 0.11. Reports and budgets sum
   per currency in SQL and convert each total once.
+- **SQLite's `LIKE` and `lower()` only fold ASCII.** `LIKE 'café'` does not
+  match `CAFÉ`. Search registers a small Python function that applies Unicode
+  normalisation (NFKC) and `casefold()`, and uses `instr()` instead of `LIKE` so
+  that `50%` is not a wildcard.
 - **Rich treats `[text]` as markup**, so a note like `[gift]` would vanish from a
   table. Anything the user typed is escaped before printing.
 

@@ -355,3 +355,15 @@ def test_report_and_export_for_one_tag(home):
 
     exported = run("export", "--tag", "trip").stdout.splitlines()
     assert len(exported) == 3
+
+
+def test_search(home):
+    run("add", "27.50", "transport", "-d", "2026-11-03", "-n", "CAREEM RIDE")
+    run("add", "31.25", "transport", "-d", "2026-12-06", "-n", "Careem ride")
+    run("add", "46", "eating out", "-d", "2026-12-05", "-n", "مطعم البيك")
+
+    assert "2 expenses, total 58.75 SAR" in run("search", "careem").stdout
+    assert "1 expenses, total 31.25 SAR" in run("search", "careem", "-m", "2026-12").stdout
+    assert "مطعم البيك" in run("search", "البيك").stdout
+    assert "No expenses found." in run("search", "uber").stdout
+    assert "search text cannot be empty" in run("search", " ", expect=1).stderr

@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from spendwise.db import fold
 from spendwise.errors import MoneyError, NotFoundError, SpendwiseError
 from spendwise.money import Money
 
@@ -154,11 +155,19 @@ def list_expenses(
     category: str | None = None,
     currency: str | None = None,
     tag: str | None = None,
+    note_contains: str | None = None,
     limit: int | None = None,
 ) -> list[Expense]:
     """Matching expenses, oldest first. With a limit, the most recent ones are kept."""
     where: list[str] = []
     params: list[object] = []
+    if note_contains is not None:
+        needle = fold(" ".join(note_contains.split()))
+        if not needle:
+            raise SpendwiseError("search text cannot be empty")
+        # instr() rather than LIKE, so that % and _ in the search are plain characters.
+        where.append("instr(fold(e.note), ?) > 0")
+        params.append(needle)
     if month:
         where.append("e.spent_on >= ? AND e.spent_on < ?")
         params.extend(month_range(month))
