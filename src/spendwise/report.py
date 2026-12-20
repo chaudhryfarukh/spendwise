@@ -31,13 +31,13 @@ class MonthlyReport:
 
 
 def monthly_report(
-    conn: sqlite3.Connection, month: date, currency: str, rates: Rates
+    conn: sqlite3.Connection, month: date, currency: str, rates: Rates, *, tag: str | None = None
 ) -> MonthlyReport:
     by_category: dict[str, Money] = {}
     converted_from: set[str] = set()
     # Totals arrive per category and currency, so each currency is converted (and
     # rounded) once per category instead of once per expense.
-    for category, total in monthly_totals(conn, month):
+    for category, total in monthly_totals(conn, month, tag=tag):
         if total.currency != currency:
             converted_from.add(total.currency)
         previous = by_category.get(category, Money(0, currency))

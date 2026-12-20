@@ -12,7 +12,8 @@ def tables(conn):
 
 def test_connect_creates_schema(tmp_path):
     conn = db.connect(tmp_path / "nested" / "spendwise.db")
-    assert {"categories", "expenses", "budgets", "schema_migrations"} <= tables(conn)
+    expected = {"categories", "expenses", "budgets", "expense_tags", "schema_migrations"}
+    assert expected <= tables(conn)
     assert db.schema_version(conn) == len(db.MIGRATIONS)
 
 
@@ -65,3 +66,23 @@ def test_foreign_keys_are_enforced(tmp_path):
             "INSERT INTO expenses (spent_on, amount_minor, currency, category_id)"
             " VALUES ('2026-12-01', 100, 'SAR', 999)"
         )
+
+
+def test_v01_database_upgrades_in_place(tmp_path):
+    from spendwise.expenses import list_expenses
+
+    path = tmp_path / "spendwise.db"
+    old = sqlite3.connect(path)
+    db.migrate(old, db.MIGRATIONS[:3])
+    old.execute("INSERT INTO categories (name) VALUES ('rent')")
+    old.execute(
+        "INSERT INTO expenses (spent_on, amount_minor, currency, category_id)"
+        " VALUES ('2026-12-01', 420000, 'SAR', 1)"
+    )
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    [expense] = list_expenses(conn)
+    assert expense.category == "rent"
+    assert expense.tags == ()

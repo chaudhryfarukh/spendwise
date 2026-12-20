@@ -64,3 +64,12 @@ def test_bar_scales_to_largest():
     assert bar(1, 1000, width=10) == "\u2588"  # tiny but not invisible
     assert bar(0, 100) == ""
     assert bar(5, 0) == ""
+
+
+def test_report_for_one_tag(conn):
+    add_expense(conn, date(2026, 12, 1), Money.parse("900", "SAR"), "hotel", tags=["trip"])
+    add_expense(conn, date(2026, 12, 2), Money.parse("10", "USD"), "coffee", tags=["trip"])
+    add_expense(conn, date(2026, 12, 3), Money.parse("4200", "SAR"), "rent")
+
+    report = monthly_report(conn, date(2026, 12, 1), "SAR", RATES, tag="trip")
+    assert report.lines == [("hotel", Money.parse("900", "SAR")), ("coffee", Money(3750, "SAR"))]

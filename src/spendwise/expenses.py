@@ -1,4 +1,4 @@
-"""Reading and writing expenses and categories.
+"""Reading and writing expenses, their tags, and categories.
 
 These functions never commit; the caller decides where the transaction ends.
 """
@@ -6,6 +6,7 @@ These functions never commit; the caller decides where the transaction ends.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
@@ -20,6 +21,7 @@ class Expense:
     money: Money
     category: str
     note: str
+    tags: tuple[str, ...] = ()
 
 
 def parse_date(text: str) -> date:
@@ -54,6 +56,24 @@ def normalize_category(name: str) -> str:
     return cleaned
 
 
+def normalize_tag(text: str) -> str:
+    # People type tags with a leading # out of habit; it is not part of the tag.
+    tag = text.strip().removeprefix("#").lower()
+    if not tag:
+        raise SpendwiseError("tag cannot be empty")
+    # Tags are stored and shown separated by spaces, so they must be single words.
+    if any(char.isspace() or char == "," for char in tag):
+        raise SpendwiseError(f"a tag is one word without spaces or commas, got {text!r}")
+    return tag
+
+
+def _add_tags(conn: sqlite3.Connection, expense_id: int, tags: Iterable[str]) -> None:
+    conn.executemany(
+        "INSERT OR IGNORE INTO expense_tags (expense_id, tag) VALUES (?, ?)",
+        [(expense_id, tag) for tag in tags],
+    )
+
+
 def category_id(conn: sqlite3.Connection, name: str, *, create: bool = True) -> int | None:
     name = normalize_category(name)
     row = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()
@@ -78,9 +98,11 @@ def add_expense(
     category: str,
     note: str = "",
     *,
+    tags: Iterable[str] = (),
     import_key: str | None = None,
 ) -> int:
     _check_positive(money)
+    clean_tags = [normalize_tag(tag) for tag in tags]
     cur = conn.execute(
         "INSERT INTO expenses (spent_on, amount_minor, currency, category_id, note, import_key)"
         " VALUES (?, ?, ?, ?, ?, ?)",
@@ -94,13 +116,16 @@ def add_expense(
         ),
     )
     assert cur.lastrowid is not None
+    _add_tags(conn, cur.lastrowid, clean_tags)
     return cur.lastrowid
 
 
 _SELECT = """
-    SELECT e.id, e.spent_on, e.amount_minor, e.currency, c.name AS category, e.note
+    SELECT e.id, e.spent_on, e.amount_minor, e.currency, c.name AS category, e.note,
+        (SELECT group_concat(t.tag, ' ') FROM expense_tags t WHERE t.expense_id = e.id) AS tags
     FROM expenses e JOIN categories c ON c.id = e.category_id
 """
+_HAS_TAG = "EXISTS (SELECT 1 FROM expense_tags t WHERE t.expense_id = e.id AND t.tag = ?)"
 
 
 def _to_expense(row: sqlite3.Row) -> Expense:
@@ -110,6 +135,8 @@ def _to_expense(row: sqlite3.Row) -> Expense:
         money=Money(row["amount_minor"], row["currency"]),
         category=row["category"],
         note=row["note"],
+        # group_concat() has no defined order.
+        tags=tuple(sorted((row["tags"] or "").split())),
     )
 
 
@@ -126,6 +153,7 @@ def list_expenses(
     month: date | None = None,
     category: str | None = None,
     currency: str | None = None,
+    tag: str | None = None,
     limit: int | None = None,
 ) -> list[Expense]:
     """Matching expenses, oldest first. With a limit, the most recent ones are kept."""
@@ -140,6 +168,9 @@ def list_expenses(
     if currency:
         where.append("e.currency = ?")
         params.append(currency)
+    if tag:
+        where.append(_HAS_TAG)
+        params.append(normalize_tag(tag))
 
     sql = _SELECT
     if where:
@@ -160,8 +191,12 @@ def update_expense(
     money: Money | None = None,
     category: str | None = None,
     note: str | None = None,
+    add_tags: Iterable[str] = (),
+    remove_tags: Iterable[str] = (),
 ) -> Expense:
     current = get_expense(conn, expense_id)
+    tags_to_add = [normalize_tag(tag) for tag in add_tags]
+    tags_to_remove = [normalize_tag(tag) for tag in remove_tags]
     updated = replace(
         current,
         spent_on=spent_on or current.spent_on,
@@ -182,6 +217,14 @@ def update_expense(
             expense_id,
         ),
     )
+    _add_tags(conn, expense_id, tags_to_add)
+    for tag in tags_to_remove:
+        deleted = conn.execute(
+            "DELETE FROM expense_tags WHERE expense_id = ? AND tag = ?", (expense_id, tag)
+        ).rowcount
+        if not deleted:
+            # Usually a typo; saying nothing would leave the tag in place unnoticed.
+            raise NotFoundError(f"expense {expense_id} has no tag {tag!r}")
     return get_expense(conn, expense_id)
 
 
@@ -223,13 +266,20 @@ def rename_category(conn: sqlite3.Connection, old: str, new: str) -> bool:
     return True
 
 
-def monthly_totals(conn: sqlite3.Connection, month: date) -> list[tuple[str, Money]]:
+def monthly_totals(
+    conn: sqlite3.Connection, month: date, *, tag: str | None = None
+) -> list[tuple[str, Money]]:
     """Spending per category and currency for one month, summed in SQL."""
-    rows = conn.execute(
+    sql = (
         "SELECT c.name, e.currency, SUM(e.amount_minor) AS total"
         " FROM expenses e JOIN categories c ON c.id = e.category_id"
         " WHERE e.spent_on >= ? AND e.spent_on < ?"
-        " GROUP BY c.name, e.currency ORDER BY c.name, e.currency",
-        month_range(month),
+    )
+    params = list(month_range(month))
+    if tag:
+        sql += " AND " + _HAS_TAG
+        params.append(normalize_tag(tag))
+    rows = conn.execute(
+        sql + " GROUP BY c.name, e.currency ORDER BY c.name, e.currency", params
     ).fetchall()
     return [(row["name"], Money(row["total"], row["currency"])) for row in rows]

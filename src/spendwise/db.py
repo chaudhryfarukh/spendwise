@@ -40,6 +40,14 @@ MIGRATIONS = [
     CREATE UNIQUE INDEX idx_expenses_import_key ON expenses (import_key)
         WHERE import_key IS NOT NULL;
     """,
+    """
+    CREATE TABLE expense_tags (
+        expense_id INTEGER NOT NULL REFERENCES expenses (id) ON DELETE CASCADE,
+        tag        TEXT NOT NULL,
+        PRIMARY KEY (expense_id, tag)
+    );
+    CREATE INDEX idx_expense_tags_tag ON expense_tags (tag);
+    """,
 ]
 
 

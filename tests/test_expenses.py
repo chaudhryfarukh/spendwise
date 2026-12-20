@@ -12,6 +12,7 @@ from spendwise.expenses import (
     month_range,
     monthly_totals,
     normalize_category,
+    normalize_tag,
     parse_month,
     rename_category,
     update_expense,
@@ -137,3 +138,43 @@ def test_monthly_totals_per_category_and_currency(conn):
         ("groceries", Money(3030, "SAR")),
         ("groceries", Money(500, "USD")),
     ]
+
+
+def test_tags_are_normalised_and_sorted(conn):
+    expense_id = add_expense(
+        conn, date(2026, 12, 3), sar("120"), "eating out", tags=["Work", "#trip", "work"]
+    )
+    assert get_expense(conn, expense_id).tags == ("trip", "work")
+    assert normalize_tag(" #رحلة ") == "رحلة"
+
+
+@pytest.mark.parametrize("bad", ["", "#", "two words", "a,b"])
+def test_bad_tags_are_rejected_before_anything_is_saved(conn, bad):
+    with pytest.raises(SpendwiseError):
+        add_expense(conn, date(2026, 12, 3), sar("10"), "coffee", tags=[bad])
+    assert list_expenses(conn) == []
+
+
+def test_filter_by_tag(conn):
+    add_expense(conn, date(2026, 12, 1), sar("100"), "hotel", tags=["trip"])
+    add_expense(conn, date(2026, 12, 2), sar("20"), "coffee", tags=["trip", "work"])
+    add_expense(conn, date(2026, 12, 3), sar("30"), "coffee")
+
+    assert [e.category for e in list_expenses(conn, tag="TRIP")] == ["hotel", "coffee"]
+    assert [e.money for e in list_expenses(conn, tag="work")] == [sar("20")]
+    assert list_expenses(conn, tag="nope") == []
+    assert monthly_totals(conn, date(2026, 12, 1), tag="work") == [("coffee", sar("20"))]
+
+
+def test_edit_adds_and_removes_tags(conn):
+    expense_id = add_expense(conn, date(2026, 12, 3), sar("45"), "groceries", tags=["home"])
+    updated = update_expense(conn, expense_id, add_tags=["guests"], remove_tags=["home"])
+    assert updated.tags == ("guests",)
+    with pytest.raises(NotFoundError, match="has no tag 'home'"):
+        update_expense(conn, expense_id, remove_tags=["home"])
+
+
+def test_deleting_an_expense_deletes_its_tags(conn):
+    expense_id = add_expense(conn, date(2026, 12, 3), sar("45"), "groceries", tags=["home"])
+    delete_expense(conn, expense_id)
+    assert conn.execute("SELECT COUNT(*) FROM expense_tags").fetchone()[0] == 0
