@@ -117,9 +117,23 @@ def test_fetch_rates_parses_api_response(monkeypatch):
         "rates": {"USD": 1, "SAR": 3.75, "AED": 3.6725},
     }
     monkeypatch.setattr(rates_module, "urlopen", fake_urlopen(payload))
-    fetched = fetch_rates("USD")
+    fetched, unusable = fetch_rates("USD")
     assert fetched.as_of == date(2026, 12, 20)
     assert fetched.per_base == {"SAR": Decimal("3.75"), "AED": Decimal("3.6725")}
+    assert unusable == []
+
+
+def test_fetch_rates_skips_unusable_values_instead_of_failing(monkeypatch):
+    payload = {
+        "result": "success",
+        "base_code": "USD",
+        "time_last_update_unix": 1797724800,
+        "rates": {"SAR": 3.75, "VES": None, "ZWL": 0, "XX": 2, "GBP": "n/a"},
+    }
+    monkeypatch.setattr(rates_module, "urlopen", fake_urlopen(payload))
+    fetched, unusable = fetch_rates("USD")
+    assert fetched.per_base == {"SAR": Decimal("3.75")}
+    assert unusable == ["GBP", "VES", "XX", "ZWL"]
 
 
 @pytest.mark.parametrize(
@@ -145,7 +159,13 @@ def test_fetch_rates_offline(monkeypatch, error, message):
         (b"<html>maintenance</html>", "not JSON"),
         ({"result": "error", "error-type": "unsupported-code"}, "unsupported-code"),
         ({"result": "success", "rates": {"SAR": 3.75}}, "timestamp"),
-        ({"result": "success", "time_last_update_unix": 0, "rates": {"SAR": 0}}, "positive"),
+        ({"result": "success", "time_last_update_unix": 0, "rates": {"SAR": 0}}, "no usable"),
+        ({"result": "success", "time_last_update_unix": 0, "rates": {"USD": 1}}, "no usable"),
+        ({"result": "success", "time_last_update_unix": 0}, "no rates"),
+        (
+            {"result": "success", "base_code": "EUR", "time_last_update_unix": 0, "rates": {}},
+            "'EUR' instead of USD",
+        ),
     ],
 )
 def test_fetch_rates_bad_responses(monkeypatch, payload, message):

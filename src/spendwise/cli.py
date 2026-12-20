@@ -737,7 +737,7 @@ def rates_update(
         config = load_config()
         current = load_rates(config.rates_path)
         try:
-            fresh = fetch_rates(current.base, timeout=timeout)
+            fresh, unusable = fetch_rates(current.base, timeout=timeout)
         except RatesError as exc:
             err_console.print(f"Could not update rates: {escape(str(exc))}")
             err_console.print(f"Keeping the existing rates from {current.as_of}.")
@@ -746,6 +746,14 @@ def rates_update(
         merged = Rates(fresh.base, fresh.as_of, current.per_base | fresh.per_base, fresh.source)
         save_rates(merged, config.rates_path)
     console.print(f"Updated {len(fresh.per_base)} rates, as of {fresh.as_of}.")
+    if unusable:
+        err_console.print(f"Skipped {len(unusable)} with no usable rate: {', '.join(unusable)}.")
+    kept = sorted(set(current.per_base) - set(fresh.per_base))
+    if kept:
+        err_console.print(
+            f"Not in the response, so left as they were: {', '.join(kept)}."
+            " Check them in rates.toml."
+        )
 
 
 @app.command("config")

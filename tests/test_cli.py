@@ -139,10 +139,14 @@ def test_rates_update_offline_keeps_file(home, monkeypatch):
 def test_rates_update_merges_new_rates(home, monkeypatch):
     def fake_fetch(base, timeout):
         assert base == "USD"
-        return Rates("USD", date(2026, 12, 20), {"SAR": Decimal("3.751")}, "api")
+        rates = Rates("USD", date(2026, 12, 20), {"SAR": Decimal("3.751")}, "api")
+        return rates, ["VES"]
 
     monkeypatch.setattr("spendwise.cli.fetch_rates", fake_fetch)
-    assert "Updated 1 rates, as of 2026-12-20" in run("rates", "update").stdout
+    result = run("rates", "update")
+    assert "Updated 1 rates, as of 2026-12-20" in result.stdout
+    assert "Skipped 1 with no usable rate: VES." in result.stderr
+    assert "Not in the response, so left as they were: AED, GBP." in result.stderr
     shown = run("rates", "show").stdout
     assert "3.751" in shown
     assert "3.6725" in shown  # AED was not in the response but is kept

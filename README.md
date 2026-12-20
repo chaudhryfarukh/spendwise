@@ -237,7 +237,9 @@ As of 2026-12-20, source: approximate starter values bundled with spendwise
 [open.er-api.com](https://www.exchangerate-api.com) (free, no key) and rewrites the
 file. Rates you added by hand that the API does not know are kept. If the API
 cannot be reached, the command prints the reason, says it is keeping the
-existing rates, and exits without touching the file.
+existing rates, and exits without touching the file. A response with a few bad
+values (a `null` for a currency the provider stopped quoting) still updates the
+rest; spendwise names the currencies it skipped and the ones it left as they were.
 
 ### Export
 

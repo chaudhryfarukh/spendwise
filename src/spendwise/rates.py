@@ -113,7 +113,25 @@ def save_rates(rates: Rates, path: Path) -> None:
     os.replace(tmp, path)
 
 
-def fetch_rates(base: str, *, timeout: float = 10.0) -> Rates:
+def _usable_rates(raw: dict[Any, Any], base: str) -> tuple[dict[str, Decimal], list[str]]:
+    """Valid rates from an API response, and the codes that had to be left out."""
+    usable: dict[str, Decimal] = {}
+    unusable: list[str] = []
+    for code, value in raw.items():
+        try:
+            usable[currency_code(str(code))] = _positive_decimal(value, str(code))
+        except SpendwiseError:
+            unusable.append(str(code))
+    usable.pop(base, None)
+    return usable, sorted(unusable)
+
+
+def fetch_rates(base: str, *, timeout: float = 10.0) -> tuple[Rates, list[str]]:
+    """Current rates from the API, and the currencies it sent without a usable rate.
+
+    One bad value (a null for a currency the provider has stopped quoting) should not
+    block an update of all the others, so those are skipped and reported instead.
+    """
     url = RATES_URL.format(base=base)
     host = urlsplit(url).hostname
     try:
@@ -129,10 +147,16 @@ def fetch_rates(base: str, *, timeout: float = 10.0) -> Rates:
     if not isinstance(payload, dict) or payload.get("result") != "success":
         detail = payload.get("error-type", "unknown error") if isinstance(payload, dict) else ""
         raise RatesError(f"{host} refused the request: {detail}")
+    if payload.get("base_code", base) != base:
+        raise RatesError(f"{host} sent rates for {payload['base_code']!r} instead of {base}")
     try:
         as_of = datetime.fromtimestamp(payload["time_last_update_unix"], UTC).date()
     except (KeyError, TypeError, ValueError):
         raise RatesError(f"{host} response has no usable timestamp") from None
-    per_base = _parse_rates(payload.get("rates"), host or url)
-    per_base.pop(base, None)
-    return Rates(base, as_of, per_base, "https://www.exchangerate-api.com")
+    raw = payload.get("rates")
+    if not isinstance(raw, dict):
+        raise RatesError(f"{host} response has no rates")
+    per_base, unusable = _usable_rates(raw, base)
+    if not per_base:
+        raise RatesError(f"{host} response has no usable rates")
+    return Rates(base, as_of, per_base, "https://www.exchangerate-api.com"), unusable
