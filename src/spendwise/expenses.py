@@ -267,6 +267,7 @@ def rename_category(conn: sqlite3.Connection, old: str, new: str) -> bool:
     if new_id == old_id:
         return False
     conn.execute("UPDATE expenses SET category_id = ? WHERE category_id = ?", (new_id, old_id))
+    conn.execute("UPDATE recurring SET category_id = ? WHERE category_id = ?", (new_id, old_id))
     # Keep the old budget only if the target has none; otherwise the cascade drops it.
     conn.execute(
         "UPDATE OR IGNORE budgets SET category_id = ? WHERE category_id = ?", (new_id, old_id)

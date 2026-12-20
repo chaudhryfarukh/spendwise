@@ -49,6 +49,19 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_expense_tags_tag ON expense_tags (tag);
     """,
+    """
+    CREATE TABLE recurring (
+        id           INTEGER PRIMARY KEY,
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        currency     TEXT NOT NULL CHECK (length(currency) = 3),
+        category_id  INTEGER NOT NULL REFERENCES categories (id),
+        note         TEXT NOT NULL DEFAULT '',
+        every        TEXT NOT NULL CHECK (every IN ('week', 'month')),
+        start_on     TEXT NOT NULL,
+        -- How many expenses this rule has added so far.
+        added        INTEGER NOT NULL DEFAULT 0 CHECK (added >= 0)
+    );
+    """,
 ]
 
 
@@ -106,11 +119,17 @@ def connect(path: Path | str) -> sqlite3.Connection:
 
 
 @contextmanager
-def open_db(path: Path | str) -> Iterator[sqlite3.Connection]:
-    """One connection, one transaction: committed if the block succeeds, rolled back if not."""
+def open_db(path: Path | str, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    """One connection, one transaction: committed if the block succeeds, rolled back if not.
+
+    With immediate=True the write lock is taken up front, before anything is read,
+    so a second process doing the same thing waits instead of acting on stale data.
+    """
     conn = connect(path)
     try:
         with conn:
+            if immediate:
+                conn.execute("BEGIN IMMEDIATE")
             yield conn
     finally:
         conn.close()
